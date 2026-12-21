@@ -131,15 +131,18 @@ export function language(t: string, prior: Language): Language {
 export function stop(t: string) {
   return (
     /^(?:please\s+)?(?:stop(?:\s+(?:please|now|it|all))?|unsubscribe|opt[ -]?out|end)[\s.!?]*$/i.test(
-      t.trim(),
+      t
+        .trim()
+        .replace(/^(?:please|pls)\s+/i, "")
+        .replace(/[,!. ]+(please|pls)[.!]*$/i, ""),
     ) ||
-    /\b(?:stop|quit) (?:sending|messag|texting|contacting|bhej)|\b(?:no more|do not|don't|dont|never) (?:send|text|message|contact|msg|call)|(?:message|msg|bhejna|sms).*band (?:kar|kro)|(?:msg|message) mat (?:kar|bhej)|(?:मैसेज|संदेश|मेसेज).*(?:मत|बंद)|(?:செய்தி|மெசேஜ்).*(?:வேண்டாம்|அனுப்பாத|நிறுத்த)/i.test(
+    /\b(?:stop|quit) (?:all messages|all communication|contact|calling|sending|messag|texting|contacting|bhej)|\bno more (?:messages|texts|sms|calls)|\b(?:do not|don't|dont|never) (?:send (?:me )?(?:messages|sms|texts)|text|message|contact|msg|call)|(?:message|msg|bhejna|sms).*band (?:kar|kro)|(?:msg|message) mat (?:kar|bhej)|(?:मैसेज|संदेश|मेसेज).*(?:मत|बंद)|(?:செய்தி|மெசேஜ்).*(?:வேண்டாம்|அனுப்பாத|நிறுத்த)/i.test(
       t,
     )
   );
 }
 export const concession =
-  /refund|discount|cashback|money back|free (delivery|shipping)|waiv|concession|छूट|रिफंड|मुफ्त|पैसे वापस|தள்ளுபடி|இலவச|பணத்தை.*திருப்பி/i;
+  /refund|discount|cashback|money back|free (?:re-?)?(delivery|shipping)|फ्री डिलीवरी|डिस्काउंट|रिफण्ड|मुफ़्त|muft|chhoot|தள்ளுபடி|waiv|concession|छूट|रिफंड|मुफ्त|पैसे वापस|தள்ளுபடி|இலவச|பணத்தை.*திருப்பி/i;
 export const abuse =
   /\b(idiots?|stupid|useless|moron|shut up|go to hell|worst company|pagal|bekaar|bekar|harami|fuck\w*|bastard|chutiya|bakwas|shit)\b|बेकार|बेवकूफ|मूर्ख|गधे|பயனற்ற|முட்டாள்/i;
 export const affirmative =

@@ -121,6 +121,11 @@ export class Desk extends DurableObject<Env> {
     db.exec(
       "CREATE TABLE IF NOT EXISTS feed (ndr TEXT PRIMARY KEY,awb TEXT,ts INTEGER,item TEXT)",
     );
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS outreach (ndr TEXT PRIMARY KEY, attempted INTEGER, retry INTEGER, data TEXT)",
+    );
+    db.exec("CREATE INDEX IF NOT EXISTS outreach_due ON outreach(retry)");
+    if (!this.get("pilotStart")) this.set("pilotStart", Date.now());
     this.budget = new Limiter(
       this.get<Budget>("budget") ?? { times: [], until: 0 },
       (b) => this.set("budget", b),
@@ -236,7 +241,7 @@ export class Desk extends DurableObject<Env> {
   private async feed(tms: Tms) {
     const page = this.get<number>("page") ?? 1;
     const result = await tms.page(page);
-    let started = 0;
+    const pilotStart = this.get<number>("pilotStart")!;
     for (const row of result.data) {
       const {
         ndr_id,
@@ -263,15 +268,28 @@ export class Desk extends DurableObject<Env> {
         JSON.stringify(item),
       );
       if (
-        item.at >= Date.now() - 1800000 &&
-        started < 3 &&
+        item.at >= pilotStart &&
         !this.db.exec("SELECT id FROM cases WHERE ndr=?", ndr_id).toArray()
           .length
       ) {
-        try {
-          await this.launch(tms, row, "demo");
-          started++;
-        } catch {}
+        // Only checkpoint fields required by begin(). Never persist the raw feed.
+        const n = {
+          awb,
+          ndr_id,
+          attempted_at,
+          attempt_no: row.attempt_no,
+          brand,
+          reason_code,
+          address: { city: address.city },
+          customer: { preferred_language: customer.preferred_language },
+        };
+        this.db.exec(
+          "INSERT OR IGNORE INTO outreach VALUES (?,?,?,?)",
+          ndr_id,
+          item.at,
+          0,
+          JSON.stringify(n),
+        );
       }
     }
     this.set("feedInfo", {
@@ -282,6 +300,31 @@ export class Desk extends DurableObject<Env> {
     });
     this.set("page", result.next_page ?? 1);
     this.set("next", Date.now() + (result.next_page ? 12000 : 60000));
+  }
+  private async drain(tms: Tms) {
+    const jobs = this.db
+      .exec(
+        "SELECT data FROM outreach WHERE retry<=? ORDER BY attempted LIMIT 3",
+        Date.now(),
+      )
+      .toArray();
+    for (const job of jobs) {
+      const n = JSON.parse(String(job.data)) as Ndr;
+      try {
+        await this.launch(tms, n, "demo");
+      } catch (e) {
+        if (!(e instanceof TmsError && e.code === "INACTIVE_SHIPMENT")) {
+          this.db.exec(
+            "UPDATE outreach SET retry=? WHERE ndr=?",
+            Date.now() + 60000,
+            n.ndr_id,
+          );
+          continue;
+        }
+        this.db.exec("DELETE FROM feed WHERE ndr=?", n.ndr_id);
+      }
+      this.db.exec("DELETE FROM outreach WHERE ndr=?", n.ndr_id);
+    }
   }
   private desk(url: URL) {
     const rows = this.db
@@ -294,11 +337,21 @@ export class Desk extends DurableObject<Env> {
     const where =
       " FROM feed f WHERE NOT EXISTS (SELECT 1 FROM cases c WHERE f.ndr=c.ndr) AND f.item LIKE ?";
     const show = url.searchParams.has("q");
+    const pilotStart = this.get<number>("pilotStart")!;
+    const offset =
+      Math.max(
+        0,
+        Math.min(
+          100000,
+          (Number.parseInt(url.searchParams.get("page") || "1") || 1) - 1,
+        ),
+      ) * 50;
     const backlog = show
       ? this.db
           .exec(
-            "SELECT item" + where + " ORDER BY ts DESC LIMIT 50",
+            "SELECT item" + where + " ORDER BY ts DESC,ndr LIMIT 50 OFFSET ?",
             "%" + q + "%",
+            offset,
           )
           .toArray()
           .map((r) => JSON.parse(String(r.item)))
@@ -311,6 +364,8 @@ export class Desk extends DurableObject<Env> {
       rows,
       backlog,
       size,
+      pilotStart,
+      queued: this.db.exec("SELECT count(*) AS n FROM outreach").one().n,
       metrics: metrics(
         rows,
         Number(this.env.MONTHLY_INR),
@@ -330,7 +385,7 @@ export class Desk extends DurableObject<Env> {
           ? {
               ...m,
               text:
-                m.role === "customer"
+                m.role !== "bot"
                   ? "Address details · private"
                   : say(c.lang, "address_update") +
                     " · " +
@@ -388,7 +443,13 @@ export class Desk extends DurableObject<Env> {
         const n = b.awb
           ? await tms.lookup(b.awb)
           : await tms.create(b.reason, b.lang);
-        return json(this.view(await this.launch(tms, n, space, !b.awb)));
+        try {
+          return json(this.view(await this.launch(tms, n, space, !b.awb)));
+        } catch (e) {
+          if (e instanceof TmsError && e.code === "INACTIVE_SHIPMENT")
+            this.db.exec("DELETE FROM feed WHERE ndr=?", n.ndr_id);
+          throw e;
+        }
       }
       const id = demo
         ? p.match(/^\/api\/cases\/([\da-f-]{36})$/)?.[1]
@@ -462,6 +523,7 @@ export class Desk extends DurableObject<Env> {
         this.save(c);
       });
     }
+    if (demo) await this.drain(tms);
     if (demo && Date.now() >= Number(this.get("next") || 0)) {
       try {
         await this.feed(tms);

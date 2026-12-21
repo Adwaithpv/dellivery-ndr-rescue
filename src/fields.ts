@@ -13,6 +13,11 @@ export function schedule(t: string, now: number) {
     /\b(?:but|instead try|rather|actually)\b|लेकिन|ஆனால்/i,
   );
   if (correction.length > 1) t = correction.at(-1)!;
+  // Ignore explicitly rejected alternatives before looking for the requested one.
+  t = t.replace(
+    /\b(?:not|skip|except|instead of|rather than)\s+(?:the\s+)?(?:morning|afternoon|evening|tomorrow|today|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b|(?:subah|shaam|dopahar|kal|aaj)\s+nahi[n]?|(?:सुबह|शाम|दोपहर|कल|आज)\s+नहीं|(?:காலை|மதியம்|மாலை)\s+வேண்டாம்/gi,
+    " ",
+  );
   const base = now + 19800000;
   const day = /(\d{4}-\d\d?-\d\d?)/.exec(t);
   const relative = /(\d+)\s*(?:days?|din|दिन|நாள்)/i.exec(t);
@@ -64,6 +69,12 @@ export function addressFields(msg: string, prior: Address) {
   const a = { ...prior };
   const pin = msg.match(/(?:^|[^\d])(\d{5,7})(?!\d)/);
   if (pin) a.pincode = pin[1];
+  // A correction may supply the landmark after the PIN.
+  if (pin)
+    msg = msg
+      .replace(pin[1], " ")
+      .replace(/(?:pin(?:\s*code)?|पिनकोड|பின்கோடு)\s*[:.-]?\s*(?=[,;]|$)/i, "")
+      .replace(/[,;]\s*[,;]/g, ",");
   const knownCity = msg.match(
     /\b(Mumbai|Delhi|Pune|Bengaluru|Bangalore|Chennai|Coimbatore|Lucknow|Patna|Hyderabad|Jaipur|Kolkata|Noida|Gurugram)\b/i,
   );
@@ -78,7 +89,7 @@ export function addressFields(msg: string, prior: Address) {
   const post = t.match(/(?:^|,)\s*([^,]+?)\s*(?:ke paas|के पास|அருகில்)\s*$/i);
   const lm = landmark || post;
   if (lm) {
-    a.landmark = lm[1].trim();
+    a.landmark = lm[1].trim().replace(/[,;.]$/, "");
     t = t.slice(0, lm.index);
   }
   t = t
@@ -91,7 +102,7 @@ export function addressFields(msg: string, prior: Address) {
   const start = t.search(
     /\b(?:flat|plot|house|apt|apartment|villa|door|unit|block|h\.?no)\s*[-.#:]?\s*[a-z]?\d|\b[a-z]-\d+/i,
   );
-  if (start > 0) t = t.substring(start);
+  if (start > 0 && !/\d/.test(t.slice(0, start))) t = t.substring(start);
   if (knownCity && t.toLowerCase().endsWith(a.city.toLowerCase()))
     t = t.slice(0, -a.city.length).replace(/[,\s]+$/, "");
   if (

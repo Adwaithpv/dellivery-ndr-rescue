@@ -45,6 +45,8 @@ type Row = Pick<Summary, "awb" | "reason" | "brand" | "lang" | "city" | "at">;
 type Data = {
   rows: Summary[];
   backlog: Row[];
+  pilotStart: number;
+  queued: number;
   size: number;
   metrics: ReturnType<typeof metrics>;
   problem?: string;
@@ -189,7 +191,10 @@ function Cards({ m }: { m: Data["metrics"] }) {
 }
 function Stats({ data }: { data: Data }) {
   const m = data.metrics;
-  const progress = m.contacted ? (100 * m.within) / m.contacted : null;
+  const recent = data.rows.filter((r) => r.at >= data.pilotStart);
+  const onTime = recent.filter((r) => r.start - r.at <= 1800000).length;
+  const eligible = recent.length + data.queued;
+  const progress = eligible ? (100 * onTime) / eligible : null;
   return (
     <div className="reports">
       <article className="panel">
@@ -197,15 +202,23 @@ function Stats({ data }: { data: Data }) {
           <Activity /> Pilot objectives
         </h2>
         <p>
-          Measured across started conversations, including historical cases. All
-          times in IST.
+          Contact SLA covers newly detected failures since{" "}
+          {day(data.pilotStart)} at {hour(data.pilotStart)} IST. Other metrics
+          include historical cases.
         </p>
         {[
           [
             "Contact within 30 min",
             pct(progress),
             "100% target",
-            m.within + " of " + m.contacted + " first messages within SLA",
+            onTime +
+              " of " +
+              eligible +
+              " on time · " +
+              data.queued +
+              " queued · " +
+              (m.contacted - recent.length) +
+              " earlier contacts excluded",
           ],
           [
             "Return to origin",
@@ -343,19 +356,59 @@ function Composer({
     ta: ["ஆம், சரி", "இல்லை"],
     hinglish: ["Haan sahi hai", "Nahi"],
   };
+  const [morning, evening, ret, pay, near] = {
+    hi: ["कल सुबह", "परसों शाम", "वापस भेजिए", "ऑनलाइन भुगतान", "के पास"],
+    ta: [
+      "நாளை காலை",
+      "நாளை மறுநாள் மாலை",
+      "திருப்பி அனுப்பவும்",
+      "ஆன்லைன் கட்டணம்",
+      "அருகில்",
+    ],
+    en: [
+      "Tomorrow morning",
+      "Day after tomorrow evening",
+      "Return it",
+      "Send a payment link",
+      "",
+    ],
+    hinglish: [
+      "Kal subah",
+      "Parso shaam",
+      "Wapas bhejo",
+      "UPI link bhejo",
+      "ke paas",
+    ],
+  }[c.lang];
+  const pin = (
+    {
+      Mumbai: "400021",
+      Chennai: "600020",
+      Delhi: "110016",
+      Pune: "411021",
+      Bengaluru: "560038",
+      Lucknow: "226010",
+      Coimbatore: "641012",
+      Jaipur: "302010",
+      Hyderabad: "500032",
+      Patna: "800012",
+    } as Record<string, string>
+  )[c.city];
   const hint =
     c.phase === "confirm"
       ? choices[c.lang]
-      : {
-          CUSTOMER_NOT_REACHABLE: ["Tomorrow morning", "Kal shaam"],
-          ADDRESS_ISSUE: ["Flat 7, Garden Road, near Metro, 400021"],
-          FUTURE_DELIVERY_REQUESTED: [
-            "Tomorrow evening",
-            "Day after tomorrow morning",
-          ],
-          CUSTOMER_REFUSED: ["Please return it", "Try again tomorrow morning"],
-          COD_NOT_READY: ["Send a UPI link", "कल सुबह आइए"],
-        }[c.reason];
+      : c.reason === "ADDRESS_ISSUE"
+        ? [
+            "Flat 7, Garden Road, " +
+              (near ? "Metro " + near : "near Metro") +
+              ", " +
+              (pin || ""),
+          ]
+        : c.reason === "COD_NOT_READY"
+          ? [pay, morning]
+          : c.reason === "CUSTOMER_REFUSED"
+            ? [ret, morning]
+            : [morning, evening];
   const send = async (t: string) => {
     if (
       !busy &&
@@ -603,13 +656,18 @@ function App() {
     [phase, P] = useState("");
   const request = useRef(0);
   const feed = tab === 1;
+  const [page, setPage] = useState(1);
   const refresh = async () => {
     const n = ++request.current;
     try {
       const [d, c] = await Promise.all([
         route
           ? undefined
-          : api(feed ? "desk?q=" + encodeURIComponent(search) : "desk"),
+          : api(
+              feed
+                ? "desk?q=" + encodeURIComponent(search) + "&page=" + page
+                : "desk",
+            ),
         id ? api("cases/" + id) : undefined,
       ]);
       if (request.current !== n) return;
@@ -631,7 +689,7 @@ function App() {
       feed ? 60000 : 8000,
     );
     return () => clearInterval(timer);
-  }, [id, feed, feed ? search : "", busy]);
+  }, [id, feed, feed ? search : "", page, busy]);
   const mutate = async (body: object, create = false) => {
     B(true);
     E("");
@@ -725,6 +783,7 @@ function App() {
   );
   const start = (body: object) => mutate(body, true);
   const mainTab = (i: number) => {
+    setPage(1);
     T(i);
     S("");
     U("list");
@@ -792,8 +851,9 @@ function App() {
                   <div>
                     <h2>{data.size.toLocaleString()} uncontacted</h2>
                     <p>
-                      Showing up to 50 latest matches from synced pages. Open a
-                      record to check its status and start outreach.
+                      Page {page} of {Math.max(1, Math.ceil(data.size / 50))} ·
+                      50 per page. Open a record to check its status and start
+                      outreach.
                     </p>
                   </div>
                   <div className="search">
@@ -802,9 +862,29 @@ function App() {
                       placeholder="Search feed"
                       aria-label="Search feed"
                       value={search}
-                      onChange={(e) => S(e.target.value)}
+                      onChange={(e) => {
+                        setPage(1);
+                        S(e.target.value);
+                      }}
                     />
                   </div>
+                </div>
+                <div className="between" style={{ marginBottom: 12 }}>
+                  <button
+                    className="outline"
+                    disabled={page <= 1}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    Previous
+                  </button>
+                  <small>{data.queued} awaiting outreach</small>
+                  <button
+                    className="outline"
+                    disabled={page * 50 >= data.size}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    Next
+                  </button>
                 </div>
                 <div className="table">
                   <table>

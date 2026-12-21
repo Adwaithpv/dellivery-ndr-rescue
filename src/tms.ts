@@ -233,6 +233,17 @@ export class Tms {
       );
       if (!matches(res, a)) throw new TmsError(502, "UNVERIFIED");
       return res;
-    }, trace);
+    }, trace).catch(async (error) => {
+      // The last permitted POST can lose its response as well. Do one final
+      // read before the caller puts the intent on the durable retry queue.
+      if (error instanceof TmsError && error.status >= 500) {
+        const receipt = await this.once<Shipment>(path);
+        if (matches(receipt, a)) {
+          trace("Verified on final shipment read");
+          return receipt;
+        }
+      }
+      throw error;
+    });
   }
 }

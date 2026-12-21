@@ -190,6 +190,10 @@ export class Agent {
     )
       throw new TmsError(422, "UNSAFE_PROMISE");
     this.c.messages.push({
+      private:
+        /\b(?:street|road|flat|landmark|pincode|house|avenue)\b|पिनकोड|முகவரி/i.test(
+          text,
+        ),
       role: "desk",
       text: redact(text),
       at: this.clock(),
@@ -200,6 +204,7 @@ export class Agent {
     const c = this.c;
     if (!(brands[c.brand] ?? defaults).actions.includes(kind))
       return this.handoff();
+    c.attempts = 0;
     c.action = { kind, body, key: crypto.randomUUID() };
     c.phase = "confirm";
     c.revision++;
@@ -278,6 +283,8 @@ export class Agent {
   private async address(text: string) {
     const c = this.c;
     c.want = "address_update";
+    if (/(?:\d[. ()-]*){10,}|@|https?:/i.test(text))
+      return this.reply("ADDRESS_ISSUE");
     const a = (c.address = addressFields(text, c.address));
     if (a.pincode && !/^[1-9]\d{5}$/.test(a.pincode)) {
       delete a.pincode;
@@ -312,7 +319,11 @@ export class Agent {
     );
   }
   async turn(raw: string) {
-    const t = raw.trim().normalize("NFKC"),
+    const t = raw
+        .trim()
+        .normalize("NFKC")
+        .replace(/[’‘]/g, "\x27")
+        .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 2406)),
       c = this.c;
     if (c.phase === "stopped") return "";
     const opt = stop(t);
@@ -364,6 +375,20 @@ export class Agent {
       return this.apply();
     }
     const proposed = c.action?.kind;
+    // A question about another time invalidates the previous proposal.
+    if (
+      c.phase === "confirm" &&
+      /^(?:no|not|nah|nahi|नहीं|இல்லை)[, ]+(?:change|different|another|other|badal)/i.test(
+        t,
+      )
+    ) {
+      delete c.action;
+      delete c.slot;
+      delete c.date;
+      c.phase = "collecting";
+      this.log("Proposal withdrawn");
+      return this.reply("decline");
+    }
     delete c.action;
     c.phase = "collecting";
     delete c.outcome;
@@ -387,16 +412,46 @@ export class Agent {
       return this.reply("redirect");
     }
     if (
-      /(?:do not|don't|dont|never)\s+(cancel|return|send back)|cancel (?:the )?(?:reschedule|reattempt)/i.test(
+      /(?:do not|don't|dont|never)\s+(?:want to |want a |want it )?(cancel|return|send back)|cancel (?:the )?(?:reschedule|reattempt)/i.test(
         t,
       )
     )
       return this.reply("decline");
     const timing = schedule(t, this.clock());
+    const rejectsPrepaid =
+      /(?:no|don't|do not|cannot|can't|not|won't)\s+(?:want |pay |use |switch to )?(?:online|prepaid|upi)|(?:online|prepaid|upi)\s+nahi|ऑनलाइन.*नहीं|ஆன்லைன்.*வேண்டாம்/i.test(
+        t,
+      );
+    if (rejectsPrepaid && !timing.slot && !timing.date)
+      return this.reply("decline");
+    const rejectsSlot =
+      /(?:not |instead of |rather than )(morning|afternoon|evening)|(?:subah|shaam|dopahar) nahi|(?:सुबह|शाम|दोपहर) नहीं|(?:காலை|மதியம்|மாலை) வேண்டாம்/i.test(
+        t,
+      );
+    if (rejectsSlot) delete c.slot;
+    if (/not (today|tomorrow)|(?:kal|aaj) nahi|(?:कल|आज) नहीं/i.test(t))
+      delete c.date;
+    if (rejectsSlot && !timing.slot) return this.reply("slots");
+    if (
+      /\b(?:not today|not tomorrow|kal nahi|aaj nahi)\b|कल नहीं/i.test(t) &&
+      !timing.date
+    )
+      return this.dates();
+    if (
+      /\b(?:morning|afternoon|evening)\b.*\b(?:morning|afternoon|evening)\b/i.test(
+        t,
+      ) &&
+      !rejectsSlot &&
+      !/instead|actually|\bbut\b/i.test(t)
+    )
+      return this.reply("slots");
+
     if (
       /(?:\b(?:not|no|don't|cannot|can't) (?:tomorrow|today|morning|evening|afternoon)|(?:kal|aaj|subah|shaam) nahi|कल नहीं)/i.test(
         t,
       ) &&
+      !timing.slot &&
+      !timing.date &&
       !/(?:but|instead|rather|instead of|लेकिन)/i.test(t)
     ) {
       delete c.date;
@@ -404,15 +459,17 @@ export class Agent {
       return this.reply("decline");
     }
     if (
-      /(?:\bor\b|या|அல்லது)/i.test(t) &&
+      /(?:\bor\b|(?:^|\s)या(?:\s|$)|அல்லது)/i.test(t) &&
       (timing.date || timing.slot || /return|payment|prepaid/.test(t))
     )
       return this.reply("redirect");
     if (
-      /(?:never|not|didn.t|did not) (?:place|order|my order)|cancel|don.t want|do not want|send (?:it )?back|\breturn\b|refuse|wapas|vapas|nahi chahiye|nahi kiya|वापस|रद्द|नहीं किया|नहीं चाहिए|திருப்பி|ரத்து|வேண்டாம்/i.test(
+      !rejectsPrepaid &&
+      !rejectsSlot &&
+      (/(?:never|not|didn.t|did not) (?:place|order|my order)|cancel|don.t want|do not want|send (?:it )?back|\breturn\b|refuse|wapas|vapas|nahi chahiye|nahi kiya|वापस|रद्द|नहीं किया|नहीं चाहिए|திருப்பி|ரத்து|வேண்டாம்/i.test(
         t,
       ) ||
-      intent === "rto"
+        intent === "rto")
     )
       return this.propose(
         "rto",
@@ -420,16 +477,11 @@ export class Agent {
         this.msg("rto"),
       );
     if (
-      /(?:no|don't|do not|cannot|can't) (?:want |pay )?(?:online|prepaid|upi)/i.test(
-        t,
-      )
-    )
-      return this.reply("decline");
-    if (
-      /\b(upi|prepaid|online|pay (?:by|with) card|payment link|pay now)\b|ऑनलाइन|लिंक|ஆன்லைன்|இணைப்பு/i.test(
+      !rejectsPrepaid &&
+      (/\b(upi|prepaid|online|pay (?:by|with) card|payment link|pay now)\b|ऑनलाइन|लिंक|ஆன்லைன்|இணைப்பு/i.test(
         t,
       ) ||
-      intent === "prepaid"
+        intent === "prepaid")
     )
       return this.propose("prepaid", { mode: "prepaid" }, this.msg("prepaid"));
     if (

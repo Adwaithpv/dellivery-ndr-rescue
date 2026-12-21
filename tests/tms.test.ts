@@ -162,3 +162,15 @@ test("Changed shipment blocks a conflicting retry", async () => {
     /STATE_CONFLICT/,
   );
 });
+test("Final POST commits despite losing the last response", async () => {
+  let posts = 0;
+  const api = fake(async (_, i) => {
+    if (i.method === "GET")
+      return Response.json(posts === 3 ? result : { status: "NDR" });
+    posts++;
+    throw Error("timeout");
+  });
+  const receipt = await api.commit("case", op, () => {});
+  assert.equal(receipt.status, result.status);
+  assert.equal(posts, 3);
+});

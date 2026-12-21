@@ -273,3 +273,54 @@ test("Explicit language choice on an unknown-preference shipment localizes the n
   assert.equal(c.lang, "ta");
   assert.match(reply, /டெலிவரி/);
 });
+for (const [input, slot] of [
+  ["I don’t want prepaid. Deliver tomorrow evening", "evening"],
+  ["online nahi, kal subah aana", "morning"],
+  ["कल सुबह क्या आप आएंगे", "morning"],
+]) {
+  test("Respect the requested slot · " + input, async () => {
+    const { agent, c, writes } = setup("COD_NOT_READY");
+    await agent.turn(input);
+    assert.equal(c.action?.kind, "reattempt");
+    assert.equal(c.action?.body.slot, slot);
+    assert.equal(writes.length, 0);
+  });
+}
+for (const correction of [
+  "Actually not afternoon, evening instead",
+  "evening instead of afternoon",
+  "दोपहर नहीं शाम",
+  "dopahar nahi shaam",
+]) {
+  test("Replace rejected slot · " + correction, async () => {
+    const { agent, c, writes } = setup();
+    await agent.turn("Tomorrow afternoon");
+    await agent.turn(correction);
+    assert.equal(c.action?.body.slot, "evening");
+    await agent.turn("yes");
+    assert.equal(writes[0].body.slot, "evening");
+  });
+}
+test("Keep landmark supplied after PIN", async () => {
+  const { agent, c } = setup("ADDRESS_ISSUE");
+  await agent.turn("Flat 18, Park Lane, pincode 400021, near Library");
+  assert.equal(c.action?.body.landmark, "Library");
+  assert.equal(c.action?.body.line1, "Flat 18, Park Lane");
+});
+test("Never interpret a parcel refusal as messaging opt-out", async () => {
+  const { agent, c } = setup();
+  await agent.turn("Don't send the parcel, please return it");
+  assert.equal(c.action?.kind, "rto");
+});
+test("Do not infer consent when multiple delivery windows are offered", async () => {
+  const { agent, c } = setup();
+  await agent.turn("tomorrow morning or evening");
+  assert.equal(c.action, undefined);
+});
+test("Operator replies are guarded in Hindi and mask location details", () => {
+  const { agent, c } = setup();
+  agent.owner(true);
+  assert.throws(() => agent.operator("फ्री डिलीवरी दे देंगे"));
+  agent.operator("Is it near River Street?");
+  assert.equal(c.messages.at(-1)?.private, true);
+});
