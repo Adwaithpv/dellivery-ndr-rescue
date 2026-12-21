@@ -100,6 +100,18 @@ export function predict(text: string) {
   };
 }
 export function language(t: string, prior: Language): Language {
+  const choice = t.match(
+    /^(?:(?:speak|reply|talk|continue|switch)(?: in| to)? )?(english|hindi|hinglish|tamil)(?: please)?[.!]*$/i,
+  );
+  if (choice)
+    return (
+      {
+        english: "en",
+        hindi: "hi",
+        hinglish: "hinglish",
+        tamil: "ta",
+      } as Record<string, Language>
+    )[choice[1].toLowerCase()];
   if (/[\u0b80-\u0bff]/.test(t)) return "ta";
   if (/[\u0900-\u097f]/.test(t)) return "hi";
   if (

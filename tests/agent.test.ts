@@ -267,3 +267,9 @@ test("Proxy metrics never count payment or return as a rescue", () => {
   );
   assert.equal(metrics([]).perRescue, null);
 });
+test("Explicit language choice on an unknown-preference shipment localizes the next question", async () => {
+  const { agent, c } = setup();
+  const reply = await agent.turn("Tamil please");
+  assert.equal(c.lang, "ta");
+  assert.match(reply, /டெலிவரி/);
+});
