@@ -1,5 +1,7 @@
 # Relay · Dellivery NDR Rescue
 
+**[Open the live Relay desk](https://dellivery-ndr-rescue.solotunes2020.workers.dev/)** · [Health check](https://dellivery-ndr-rescue.solotunes2020.workers.dev/api/health) · Cloudflare Workers Free
+
 A multilingual delivery recovery agent and operations desk for the India AI Open FDE Build pilot. Relay starts a browser chat from a non-delivery report (NDR), verifies the customer's choice, records it in the sandbox transport management system (TMS), and keeps a timeline for operators.
 
 [Checks](https://github.com/Adwaithpv/dellivery-ndr-rescue/actions) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Test evidence](docs/evaluation.md) · [Walkthrough](docs/walkthrough.md)
@@ -37,6 +39,8 @@ Run `npm run dev` and open [the local desk](http://127.0.0.1:8787). Wrangler cre
 Keep the [official archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832543967-dellivery_pack_v1.zip) outside Git. The README in the archive included an older hostname. Use the configured dashboard URL. The replay runner sees reference labels only after executing the turns. Hidden tests are not available.
 
 ## Deployment
+
+The public pilot uses a separate TMS tenant from the local evaluator tests. For an existing deployment, preserve its current Cloudflare secrets. Replacing the vault secret makes existing conversations unreadable. The first-deployment instructions below are for a new installation.
 
 Deploy to a free Cloudflare Workers account using the SQLite Durable Object migration in `wrangler.jsonc`. Authenticate Wrangler, run `npm run build` and deploy the first time with `npx wrangler deploy --secrets-file .dev.vars`. Verify `/api/health` reports ok, demo and evaluation as true, then open the inbox once to start polling. Use `npm run deploy` for subsequent releases with the same stored secrets. Never commit .dev.vars or pack data. Maintain the public URL through 31 January 2027.
 
