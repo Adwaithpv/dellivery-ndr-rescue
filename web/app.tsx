@@ -43,6 +43,8 @@ import "./style.css";
 import "./postal.css";
 type Detail = Omit<Chat, "address" | "action" | "ndr"> & {
   busyElsewhere?: boolean;
+  operatorActive?: boolean;
+  resumesOnReply?: boolean;
   city: string;
   proposal?: string;
 };
@@ -361,6 +363,8 @@ function Composer({
   const [text, set] = useState("");
   const human = c.phase === "human";
   const desk = human && !customer;
+  const paused = customer && human && !c.resumesOnReply;
+  const sent = c.messages.at(-1)?.role === "customer";
   const choices = {
     en: ["Yes, correct", "No"],
     hi: ["हाँ, सही है", "नहीं"],
@@ -452,10 +456,37 @@ function Composer({
           <>
             <Headset size={15} /> Operator reply · automation paused
           </>
-        ) : human ? (
-          "Connected to an operator"
+        ) : paused ? (
+          <div className="handoff" role="status">
+            <span>
+              <Headset size={15} /> {sent ? "Message sent to the desk. " : ""}
+              {c.operatorActive
+                ? "An operator is handling this chat."
+                : "Waiting for an operator."}{" "}
+              Automatic replies are paused.
+            </span>
+            {c.operatorActive ? (
+              <small>
+                To resume automatic replies, the operator can choose “Return to
+                assistant” in the inbox.
+              </small>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => action({ op: "resume" })}
+              >
+                Return to assistant
+              </button>
+            )}
+          </div>
         ) : (
           <>
+            {c.resumesOnReply && (
+              <small className="resume">
+                Send a message to continue with Relay.
+              </small>
+            )}
             {hint.map((x) => (
               <button disabled={busy} key={x} onClick={() => send(x)}>
                 {x}
@@ -472,13 +503,16 @@ function Composer({
       >
         <input
           value={text}
+          readOnly={busy}
           onChange={(e) => set(e.target.value)}
           placeholder={
             desk
               ? "Reply as operator…"
-              : customer
-                ? "Type a message…"
-                : "Reply as customer…"
+              : paused
+                ? "Message the operator…"
+                : customer
+                  ? "Type a message…"
+                  : "Reply as customer…"
           }
           aria-label="Message"
           maxLength={1200}
@@ -488,7 +522,7 @@ function Composer({
           disabled={busy || !text.trim()}
           aria-label="Send"
         >
-          <Send size={17} />
+          {busy ? <RefreshCw size={17} /> : <Send size={17} />}
         </button>
       </form>
     </div>

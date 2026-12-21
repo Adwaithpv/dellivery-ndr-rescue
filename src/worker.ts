@@ -5,7 +5,7 @@ import {
   createDecipheriv,
   randomBytes,
 } from "node:crypto";
-import { Agent, begin, type Chat } from "./agent";
+import { Agent, begin, waitingOnLateReply, type Chat } from "./agent";
 import {
   Limiter,
   languages,
@@ -379,6 +379,8 @@ export class Desk extends DurableObject<Env> {
     const { action, address, ndr, lease, ...info } = c;
     return {
       ...info,
+      resumesOnReply: waitingOnLateReply(c),
+      operatorActive: !!lease && lease.expires > Date.now(),
       busyElsewhere:
         !!lease && lease.expires > Date.now() && lease.holder !== holder,
       city: address.city,
@@ -467,7 +469,12 @@ export class Desk extends DurableObject<Env> {
           return demo ? json(this.view(c, holder)) : bad("NOT_FOUND", 404);
         const agent = new Agent(c, tms, this.save);
         let reply = "";
-        if (demo && ["claim", "release"].includes(b.op))
+        if (demo && b.op === "resume") {
+          if (c.phase !== "human") return bad("OWNER_CONFLICT", 409);
+          if (c.lease && c.lease.expires > Date.now())
+            return bad("ALREADY_ASSIGNED", 409);
+          if (await agent.checkActive(tms)) agent.deskAction("release", holder);
+        } else if (demo && ["claim", "release"].includes(b.op))
           agent.deskAction(b.op, holder);
         else if (
           demo &&

@@ -559,3 +559,20 @@ footer {
     margin-top: 8px;
   }
 }
+
+.handoff {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  line-height: 1.6;
+}
+.handoff svg {
+  vertical-align: middle;
+  margin-right: 3px;
+}
+.handoff button {
+  min-height: 36px;
+}
+.resume {
+  width: 100%;
+}

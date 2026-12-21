@@ -92,7 +92,7 @@ export type Chat = {
   messages: { role: Role; text: string; at: number; private?: boolean }[];
   log: { what: string; at: number }[];
 };
-type Port = Pick<Tms, "pin" | "commit">;
+type Port = Pick<Tms, "pin" | "commit"> & Partial<Pick<Tms, "shipment">>;
 export function begin(n: Ndr, id: string, now = Date.now()): Chat {
   const pref = n.customer.preferred_language;
   const policy = brands[n.brand] ?? defaults;
@@ -130,6 +130,13 @@ export function begin(n: Ndr, id: string, now = Date.now()): Chat {
 }
 export const active = (c: Chat) =>
   ["waiting", "collecting", "confirm"].includes(c.phase);
+// A silent timeout queues the case for review. Only an actual claim or
+// desk reply transfers control when a customer returns.
+export const waitingOnLateReply = (c: Chat) =>
+  c.phase === "human" &&
+  c.outcome === "no_reply" &&
+  !c.lease &&
+  !c.messages.some((m) => m.role === "desk");
 export class Agent {
   constructor(
     public c: Chat,
@@ -370,6 +377,13 @@ export class Agent {
     if (c.phase === "stopped") return "";
     const opt = stop(t);
     if (!opt && ["closed", "done", "pending"].includes(c.phase)) return "";
+    if (!opt && waitingOnLateReply(c)) {
+      const shipment = this.api.shipment?.bind(this.api);
+      if (shipment && !(await this.checkActive({ shipment }))) return "";
+      c.phase = "collecting";
+      delete c.outcome;
+      this.log("Customer returned · assistant resumed");
+    }
     c.answered = true;
     const previous = c.lang;
     c.lang = language(t, c.lang);

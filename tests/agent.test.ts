@@ -406,3 +406,75 @@ test("External suppression during confirmation causes no outbound reply", async 
   assert.equal(c.phase, "stopped");
   assert.equal(c.action, undefined);
 });
+
+function timedOutChat() {
+  const s = setup();
+  s.advance(1800000);
+  s.agent.tick(1800000, 3600000);
+  s.advance(1800000);
+  s.agent.tick(1800000, 3600000);
+  assert.equal(s.c.outcome, "no_reply");
+  return s;
+}
+test("A late customer gets an immediate proposal after an unclaimed timeout", async () => {
+  const { agent, c, writes } = timedOutChat();
+  const reply = await agent.turn("tomorrow evening");
+  assert.match(reply, /evening/i);
+  assert.equal(c.phase, "confirm");
+  assert.equal(c.outcome, undefined);
+  assert.equal(writes.length, 0);
+  await agent.turn("yes");
+  assert.equal(writes.length, 1);
+});
+test("Existing unanswered messages do not prevent the next turn from resuming", async () => {
+  const { agent, c } = timedOutChat();
+  c.answered = true;
+  c.messages.push({ role: "customer", text: "hello", at: monday });
+  assert.ok(await agent.turn("कल सुबह"));
+  assert.equal(c.action?.body.slot, "morning");
+});
+test("A claimed timeout stays with the operator until released", async () => {
+  const { agent, advance, c } = timedOutChat();
+  agent.deskAction("claim", "agent");
+  assert.equal(await agent.turn("tomorrow evening"), "");
+  advance(310000);
+  assert.equal(await agent.turn("hello"), "");
+  agent.deskAction("release", "agent");
+  assert.ok(await agent.turn("tomorrow morning"));
+  assert.equal(c.phase, "confirm");
+});
+test("A request for a human after timeout keeps automation paused", async () => {
+  const { agent, c } = timedOutChat();
+  await agent.turn("I want a human");
+  assert.equal(c.phase, "human");
+  assert.equal(await agent.turn("tomorrow morning"), "");
+});
+test("External opt-out prevents timeout reactivation", async () => {
+  const { c, port } = timedOutChat();
+  const agent = new Agent(
+    c,
+    {
+      ...port,
+      shipment: async () => ({ status: "NDR", opted_out: true }) as Shipment,
+    },
+    () => {},
+  );
+  assert.equal(await agent.turn("tomorrow morning"), "");
+  assert.equal(c.phase, "stopped");
+});
+test("STOP on delayed reply bypasses the shipment read", async () => {
+  const { c, port, writes } = timedOutChat();
+  const agent = new Agent(
+    c,
+    {
+      ...port,
+      shipment: async () => {
+        throw Error("offline");
+      },
+    },
+    () => {},
+  );
+  await agent.turn("STOP");
+  assert.equal(c.phase, "stopped");
+  assert.equal(writes[0].kind, "opt_out");
+});
