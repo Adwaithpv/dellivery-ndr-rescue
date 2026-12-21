@@ -60,8 +60,11 @@ Run `npm run dev` and open [the local desk](http://127.0.0.1:8787). Wrangler cre
 | `npm test` | Run offline tests including failure injection and time simulation |
 | `npm run replay -- path/to/sample_conversations.jsonl` | Run the official 300 conversations with a fixed clock and a simulated TMS |
 | `npx tsx scripts/smoke.ts http://127.0.0.1:8787` | With TEST_TMS_KEY in the process environment, create six synthetic failures through the TMS and verify their actual timelines through both evaluator hooks |
+| `npx tsx scripts/challenge-live.ts https://YOUR-WORKER` | Run [32 synthetic conversations](scripts/challenges.ts) outside the pilot pack. Use only your own trusted deployment and a disposable TEST_TMS_KEY. The runner creates records and verifies the shipment timelines. |
 | `npm run build` | Produce deployable web assets |
 | `npx wrangler deploy --dry-run` | Verify the Worker package after building |
+
+The live challenges send your test key to the specified evaluator, so verify the URL first. They assume tomorrow is a service day in India and will stop before starting on Saturdays. To repeat selected cases, append their one-based numbers to the command. The runner paces requests to share the sandbox quota with the Worker. The offline suite uses a fixed Monday and makes no network calls.
 
 Keep the [official archive](https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832543967-dellivery_pack_v1.zip) outside Git. The README in the archive included an older hostname. Use the configured dashboard URL. The replay runner sees reference labels only after executing the turns. Hidden tests are not available.
 

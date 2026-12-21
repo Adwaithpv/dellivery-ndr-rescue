@@ -39,6 +39,14 @@ An address failure stays open when a customer asks for a different time. The age
 
 Older address failures marked resolved solely by a reattempt appear as open in the desk. Their existing booking is preserved. The repair path permits an address POST only if a fresh read matches the previously booked date and slot. A conflicting state requires desk review.
 
+## Changes of mind and mixed requests
+
+The turn handler checks explicit opt-outs and desk ownership before routing. It normalizes native digits, screens for sensitive codes and evaluates conditions, conflicting choices and negations with `src/clarify.ts`. A conditional answer withdraws the current proposal. A customer who reports an earlier payment without a matching link is referred to the desk for verification. An explicit opt-out at the end of an otherwise affirmative response takes priority.
+
+When a correction names a different house, the previous landmark and PIN must be supplied again. If one message requests both an address update and a payment link, the address goes first. After a verified update, the assistant requests separate localized consent for the link. A repeated yes cannot issue it. No model score can grant consent.
+
+These rules cover tested patterns in English, Hindi, Tamil and common transliterations. Novel code-switching, indirect speech and unusual address formats can still require a human decision.
+
 ## Deciding when a case can close
 
 A verified address update completes an address failure with no outstanding delivery request. In the other four scenarios the agent returns to the original question or proposes the saved window. Once a customer starts correcting an address, an incomplete correction blocks scheduling across all five reasons.
