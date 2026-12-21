@@ -1,0 +1,59 @@
+# Relay architecture
+
+One deployment contains a static React client and a TypeScript Worker. The Worker routes API calls to a SQLite-backed Durable Object. A single writer per credential keeps idempotency, the shared rate limiter and reminder scheduling in the same place. This is a synthetic logistics pilot.
+
+```mermaid
+flowchart LR
+  chat[Customer chat] --> api[Worker routes]
+  ops[Ops inbox] --> api
+  eval[Evaluation hooks] --> api
+  api -->|demo| demo[Demo desk]
+  api -->|key digest| isolated[Isolated evaluation desk]
+  demo --> agent[Agent and policy]
+  isolated --> agent
+  agent -->|structured action| db[(Encrypted case and intent)]
+  db --> tms[TMS client]
+  tms -->|read or write with key| host[Dellivery sandbox]
+  host -->|receipt or reconciliation| db
+  db -->|masked view| ops
+  demo -->|alarm| intake[Open NDR pages]
+  intake --> host
+```
+
+The desk and storage in the diagram are instantiated separately in each workspace. Only the synthetic demo workspace is readable in the inbox. Evaluation cases are accessible through the opaque conversation handle and the required hooks only.
+
+## A single confirmed change
+
+1. `src/worker.ts` chooses a workspace. The evaluator's bearer key is supplied on the first call. Read the NDR by AWB and check the shipment's active and opt-out state. Never trust the courier's free-text reason over the structured code.
+2. `begin` in `src/agent.ts` renders a reason-specific opening. Without a language preference, offer all four choices. Each meaningful turn can update the language.
+3. `src/model.ts` implements local nearest-neighbour classification over sets of character trigrams. Each candidate score is the cosine of two binary feature vectors. The nearest example needs 0.44 similarity to vote. This is similarity, not calibrated probability. Locale cues and explicit policies handle opt-out, abuse and concessions before semantic routing. The agent cannot execute arbitrary model output.
+4. `src/fields.ts` retains partial fields across turns. Dates are calendar days in IST and exclude Sundays. An address needs a numbered line, landmark, city and six-digit serviceable PIN. The TMS checks validity and serviceability separately. It does not supply a city. Reuse the current city unless a recognized new one is supplied. Escalate ambiguous cases.
+5. A proposal has a version, one UUID and fixed fields. Only an affirmative reply to the current proposal can commit. Corrections invalidate stale consent. STOP takes precedence over ownership and consent.
+6. `Agent.apply` checkpoints the encrypted action **before** network I/O. The actor serializes same-conversation requests across awaits. A duplicate confirmation sees the terminal or pending state. A restart reloads the checkpoint. The alarm reconciles stale attempts.
+7. `src/tms.ts` sends the same body and Idempotency-Key on replay. After a lost response, read the shipment first. Verify the slot and date, changed address, payment state, RTO state or suppression flag. A match completes the intent without a second POST. On incompatible terminal state, stop and let the desk investigate.
+8. Record masked evidence, then return the new replies. A 422 can trigger correction. Exhausted network retries are explicitly pending and eligible for reconciliation. There is no false success message. An already-dispatched request cannot be recalled by a later STOP.
+
+## Storage within each Durable Object
+
+| Table | Key and contents |
+|---|---|
+| settings | Rolling request timestamps, cooldown, poll cursor, sync state. Evaluator credential sealed separately, expiry renewed on a successful start. |
+| feed | NDR ID, AWB, attempt timestamp and a minimal projection of reason, brand, city and language. No names, phone numbers or original addresses. |
+| cases | Opaque ID, unique NDR ID, AWB, update and next due times, limited summary and encrypted JSON. The sealed snapshot contains messages, timeline, address fields, ownership phase, reminder state and pending action. |
+
+AES-256-GCM uses a random IV per write and a key derived from a deployment secret. A credential digest routes evaluator traffic, and a random UUID distinguishes individual conversations. Do not rotate the vault secret without migrating or discarding existing test state. The evaluator workspace is cleared after 24 hours of inactivity since its most recent valid start. The demo is persistent. Verifiable opt-out is per shipment in this sandbox because generated shipments reuse the same synthetic phone number. Real messaging requires a verified customer identity and cross-shipment suppression.
+
+## Polling, capacity and failure budget
+
+The demo starts its alarm on first access. It fetches one 50-row page about every 12 seconds and follows next_page until null. It waits a minute between sweeps. The unique NDR index absorbs overlap. Recent records start automatically, up to three per page. Historical shipments remain visible for manual review. With 40 pages the nominal sweep is around nine minutes. Under a large burst, quota pressure or an outage, contact within 30 minutes is a target, not a guarantee.
+
+Per workspace the rolling window admits 28 requests/minute against a limit of 30. Retries use jitter and exponential delay. Retry-After pauses the credential. Reads and writes use up to three tries per operation. Uncertain mutations retry on the alarm with a bounded number of application rounds, then require review. A desk retry keeps the original key. Keep evaluator keys separate from the demo tenant to avoid shared upstream quota.
+
+Silence triggers one reminder at 30 minutes and a handoff at 60 minutes. A customer reply cancels the initial silence timer. Operator takeover prevents new automated replies and invalidates outstanding proposals. A release needs fresh confirmation. Each case's visible ledger contains workflow decisions and verified mutation names. It never copies raw TMS timeline details, which can contain addresses or payment links.
+
+## Trade-offs and limits
+
+- The first plan used PostgreSQL and a separate server. Durable Objects provide one durable writer and timers per sandbox credential without a continuously running server. The cost is platform dependence. A large fleet would need partitioned queues, reporting tables and metrics exports.
+- A local classifier avoids sending addresses to third-party models. It has less coverage of novel idioms, sarcasm and complex multi-intent messages. Ask follow-ups and use human review. The agent never initiates a phone call.
+- The dashboard is a shared synthetic demo with no real customer login. Do not put live customer data into it. Before a real launch add operator authentication, tenant-level authorization, individually verified customer sessions, retention controls, independent access logs and downstream courier scans.
+- Public web chat delivery is a recorded message available to the browser. There is no real WhatsApp delivery receipt. Estimates and attempted actions must remain separate from realized delivery outcomes.
