@@ -35,6 +35,7 @@ export type Intent = {
   body: Record<string, string>;
   key: string;
   // Local precondition only. Never included in the POST body.
+  requirePrepaid?: boolean;
   existingBooking?: { date: string; slot: string };
 };
 const routes = {
@@ -240,6 +241,12 @@ export class Tms {
           ((!booked && existing.status !== "NDR") || matches(existing, a))
         )
           throw new TmsError(409, "STATE_CONFLICT");
+        if (
+          a.kind === "reattempt" &&
+          (existing.payment_mode === "PREPAID_PENDING" ||
+            (a.requirePrepaid && existing.payment_mode !== "PREPAID"))
+        )
+          throw new TmsError(409, "PAYMENT_PENDING");
       }
       check = true;
       attempted = true;

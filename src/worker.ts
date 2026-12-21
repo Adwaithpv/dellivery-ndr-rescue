@@ -8,7 +8,7 @@ import {
 import {
   Agent,
   begin,
-  restoreAddressCase,
+  restoreCase,
   waitingOnLateReply,
   type Chat,
 } from "./agent";
@@ -173,7 +173,7 @@ export class Desk extends DurableObject<Env> {
     const row = this.db
       .exec("SELECT payload FROM cases WHERE id=?", id)
       .toArray()[0];
-    return row ? restoreAddressCase(this.open<Chat>(row.payload)) : null;
+    return row ? restoreCase(this.open<Chat>(row.payload)) : null;
   }
   private save = (c: Chat) => {
     const publicRow = summary(c);
@@ -339,9 +339,14 @@ export class Desk extends DurableObject<Env> {
       .map((r) => {
         const row = JSON.parse(String(r.summary)) as Summary;
         if (
-          row.reason === "ADDRESS_ISSUE" &&
-          row.outcome === "reattempt" &&
-          !row.addressVerified
+          row.phase === "done" &&
+          (row.outcome === "prepaid" ||
+            (row.outcome === "address_update" &&
+              row.reason !== "ADDRESS_ISSUE") ||
+            (row.outcome === "reattempt" &&
+              ((row.reason === "ADDRESS_ISSUE" && !row.addressVerified) ||
+                (["CUSTOMER_REFUSED", "COD_NOT_READY"].includes(row.reason) &&
+                  !row.slotConfirmed))))
         ) {
           const chat = this.load(row.id);
           if (chat) return summary(chat);
@@ -393,7 +398,7 @@ export class Desk extends DurableObject<Env> {
     });
   }
   private view(c: Chat, holder = "") {
-    const { action, address, ndr, lease, ...info } = c;
+    const { action, address, ndr, lease, slotConsent, ...info } = c;
     return {
       ...info,
       resumesOnReply: waitingOnLateReply(c),

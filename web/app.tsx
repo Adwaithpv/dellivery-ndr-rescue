@@ -121,7 +121,10 @@ const active = (s: string) => ["waiting", "confirm", "collecting"].includes(s);
 const chatId = new URLSearchParams(location.search).get("chat");
 const route = chatId && /^[a-f0-9-]{36}$/.test(chatId) ? chatId : null;
 const status = (r: Detail | Summary) =>
-  outcomes[r.outcome || ""] || states[r.phase];
+  r.phase === "collecting" &&
+  ("paymentPending" in r ? r.paymentPending : r.linkSent && !r.paymentVerified)
+    ? "Payment pending"
+    : outcomes[r.outcome || ""] || states[r.phase];
 const fmt = (t: string) =>
   t
     .replace(/_/g, " ")
@@ -412,21 +415,26 @@ function Composer({
   )[c.city];
   const hint =
     c.phase === "confirm"
-      ? c.proposal === "reattempt" && c.addressVerified
-        ? [say(c.lang, "bookSlot"), choices[c.lang][1]]
+      ? c.proposal === "reattempt" && c.bookingCommand
+        ? [say(c.lang, c.bookingCommand), choices[c.lang][1]]
         : choices[c.lang]
-      : c.reason === "ADDRESS_ISSUE" && !c.addressVerified
-        ? [
-            "Flat 7, Garden Road, " +
-              (near ? "Metro " + near : "near Metro") +
-              ", " +
-              (pin || ""),
-          ]
-        : c.reason === "COD_NOT_READY"
-          ? [pay, morning]
-          : c.reason === "CUSTOMER_REFUSED"
-            ? [ret, morning]
-            : [morning, evening];
+      : c.awaitingAcceptance
+        ? [say(c.lang, "acceptParcel"), ret]
+        : (c.reason === "ADDRESS_ISSUE" || c.correctingAddress) &&
+            !c.addressVerified
+          ? [
+              "Flat 7, Garden Road, " +
+                (near ? "Metro " + near : "near Metro") +
+                ", " +
+                (pin || ""),
+            ]
+          : c.linkSent && !c.paymentVerified
+            ? [say(c.lang, "checkPayment"), say(c.lang, "operatorHelp")]
+            : c.reason === "COD_NOT_READY" && !c.paymentVerified
+              ? [pay, morning]
+              : c.reason === "CUSTOMER_REFUSED"
+                ? [ret, morning]
+                : [morning, evening];
   const send = async (t: string) => {
     if (
       !busy &&

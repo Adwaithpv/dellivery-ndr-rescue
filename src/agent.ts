@@ -85,6 +85,13 @@ export type Chat = {
   address: Address;
   addressVerified?: boolean;
   requestedDelivery?: boolean;
+  correctingAddress?: boolean;
+  linkSent?: boolean;
+  paymentVerified?: boolean;
+  awaitingAcceptance?: boolean;
+  parcelAccepted?: boolean;
+  slotConsent?: string;
+  bookingCommand?: "cashReady" | "acceptParcel" | "bookSlot";
   existingBooking?: { date: string; slot: Slot };
   date?: string;
   slot?: Slot;
@@ -132,7 +139,42 @@ export function begin(n: Ndr, id: string, now = Date.now()): Chat {
   };
 }
 // Upgrade older snapshots without sending unsolicited messages or replaying writes.
-export function restoreAddressCase(c: Chat) {
+export function restoreCase(c: Chat) {
+  if (
+    c.phase === "confirm" &&
+    c.action?.kind === "reattempt" &&
+    !c.bookingCommand
+  ) {
+    if (c.reason === "COD_NOT_READY") c.bookingCommand = "cashReady";
+    if (c.reason === "CUSTOMER_REFUSED") c.bookingCommand = "acceptParcel";
+    if (c.addressVerified && !c.bookingCommand) c.bookingCommand = "bookSlot";
+  }
+  if (c.phase === "done" && c.outcome === "prepaid") {
+    c.phase = "collecting";
+    c.linkSent = true;
+    delete c.verified;
+  }
+  if (
+    c.phase === "done" &&
+    c.outcome === "address_update" &&
+    c.reason !== "ADDRESS_ISSUE"
+  ) {
+    c.phase = "collecting";
+    c.addressVerified = true;
+    c.want = "reattempt";
+    delete c.outcome;
+    delete c.verified;
+  }
+  if (
+    c.phase === "done" &&
+    c.outcome === "reattempt" &&
+    !c.slotConsent &&
+    (c.reason === "COD_NOT_READY" || c.reason === "CUSTOMER_REFUSED")
+  ) {
+    c.phase = "human";
+    delete c.outcome;
+    delete c.verified;
+  }
   if (
     c.reason === "ADDRESS_ISSUE" &&
     !c.addressVerified &&
@@ -180,6 +222,7 @@ export class Agent {
   private msg = (line: Line) => say(this.c.lang, line);
   private reply = (line: Line) => this.send(this.msg(line));
   private handoff() {
+    delete this.c.awaitingAcceptance;
     this.c.phase = "human";
     delete this.c.action;
     this.log("Sent to desk");
@@ -236,6 +279,7 @@ export class Agent {
     const c = this.c;
     if (take && active(c)) {
       delete c.action;
+      delete c.awaitingAcceptance;
       c.phase = "human";
       this.log("Desk took over · automation paused");
     } else if (!take && c.phase === "human") {
@@ -268,6 +312,12 @@ export class Agent {
       return this.handoff();
     c.attempts = 0;
     c.action = { kind, body, key: crypto.randomUUID() };
+    delete c.slotConsent;
+    delete c.bookingCommand;
+    if (kind === "reattempt") {
+      c.bookingCommand = this.slotCommand();
+      if (c.linkSent) c.action.requirePrepaid = true;
+    }
     if (kind === "address_update" && c.existingBooking)
       c.action.existingBooking = c.existingBooking;
     c.phase = "confirm";
@@ -276,14 +326,68 @@ export class Agent {
     return this.send(
       summary +
         "\n" +
-        (kind === "reattempt" && c.addressVerified
+        (kind === "reattempt" && c.bookingCommand
           ? this.bookingPrompt()
           : this.msg("confirm")),
       kind === "address_update",
     );
   }
+  private slotCommand(): Chat["bookingCommand"] {
+    const c = this.c;
+    if (c.reason === "CUSTOMER_REFUSED") return "acceptParcel";
+    if (c.reason === "COD_NOT_READY" && !c.paymentVerified) return "cashReady";
+    if (c.addressVerified || c.linkSent) return "bookSlot";
+    return undefined;
+  }
   private bookingPrompt() {
-    return this.msg("bookPrompt") + " “" + this.msg("bookSlot") + "”.";
+    const cmd = this.slotCommand() ?? "bookSlot";
+    return (
+      this.msg(
+        cmd === "cashReady"
+          ? "cashConsent"
+          : cmd === "acceptParcel"
+            ? "acceptConsent"
+            : "bookPrompt",
+      ) +
+      " “" +
+      this.msg(cmd) +
+      "”."
+    );
+  }
+  private paymentPrompt() {
+    return this.msg("pendingPayment") + " “" + this.msg("checkPayment") + "”.";
+  }
+  private async checkPayment() {
+    const c = this.c;
+    c.phase = "collecting";
+    delete c.outcome;
+    delete c.action;
+    if (!this.api.shipment) return this.send(this.paymentPrompt());
+    try {
+      const s = await this.api.shipment(c.awb);
+      if (s.opted_out) {
+        c.phase = "stopped";
+        c.outcome = "opt_out";
+        return "";
+      }
+      if (s.status !== "NDR") return this.handoff();
+      if (s.payment_mode !== "PREPAID") return this.send(this.paymentPrompt());
+      c.paymentVerified = true;
+      this.log("Payment verified from shipment");
+      if (this.needsAddress()) return this.needAddress();
+      return this.delivery(this.msg("paymentVerified") + "\n");
+    } catch {
+      return this.handoff();
+    }
+  }
+  private needsAddress() {
+    const c = this.c;
+    return (
+      (c.reason === "ADDRESS_ISSUE" ||
+        c.correctingAddress ||
+        c.want === "address_update") &&
+      !c.addressVerified
+    );
   }
   private needAddress() {
     const c = this.c;
@@ -318,6 +422,8 @@ export class Agent {
   }
   private delivery(prefix = "") {
     const c = this.c;
+    if (c.linkSent && !c.paymentVerified)
+      return this.send(prefix + this.paymentPrompt());
     c.want = "reattempt";
     if (!c.date || !options(this.clock()).includes(c.date)) {
       delete c.date;
@@ -340,14 +446,31 @@ export class Agent {
     const c = this.c,
       a = c.action!;
     if (
-      c.reason === "ADDRESS_ISSUE" &&
-      !c.addressVerified &&
+      this.needsAddress() &&
       (a.kind === "reattempt" || a.kind === "prepaid")
     ) {
       if (recover || c.existingBooking) return this.handoff();
       c.requestedDelivery = a.kind === "reattempt";
       return this.needAddress();
     }
+    if (
+      a.kind === "reattempt" &&
+      this.slotCommand() &&
+      c.slotConsent !== a.key
+    ) {
+      if (recover) return this.handoff();
+      c.bookingCommand = this.slotCommand();
+      return this.send(this.bookingPrompt());
+    }
+    if (
+      a.kind === "prepaid" &&
+      c.reason === "CUSTOMER_REFUSED" &&
+      !c.parcelAccepted
+    ) {
+      if (recover) return this.handoff();
+      return this.requestAcceptance();
+    }
+    if (a.kind === "prepaid" && c.linkSent) return this.checkPayment();
     if (
       a.kind === "reattempt" &&
       !recover &&
@@ -379,6 +502,11 @@ export class Agent {
       if (e instanceof TmsError && !e.transient) {
         delete c.action;
         c.phase = "collecting";
+        if (code === "PAYMENT_PENDING") {
+          c.linkSent = true;
+          c.paymentVerified = false;
+          return this.send(this.paymentPrompt());
+        }
         if (code === "BAD_DATE") {
           delete c.date;
           return this.dates();
@@ -393,9 +521,40 @@ export class Agent {
       return recover ? "" : this.reply("wait");
     }
     this.log(events[a.kind]);
+    if (a.kind === "prepaid") {
+      c.linkSent = true;
+      c.outcome = "prepaid";
+      c.phase = "collecting";
+      delete c.action;
+      delete c.verified;
+      return this.send(this.msg("paid") + "\n" + this.paymentPrompt());
+    }
     if (a.kind === "address_update") {
       c.addressVerified = true;
-      if (c.requestedDelivery && !c.existingBooking) {
+      delete c.correctingAddress;
+      if (
+        c.reason !== "ADDRESS_ISSUE" &&
+        !c.requestedDelivery &&
+        !c.date &&
+        !c.slot
+      ) {
+        delete c.action;
+        c.phase = "collecting";
+        delete c.want;
+        return this.send(
+          this.msg("updated") +
+            "\n" +
+            (c.paymentVerified
+              ? this.msg("paymentVerified")
+              : c.linkSent
+                ? this.paymentPrompt()
+                : this.msg(c.reason)),
+        );
+      }
+      if (
+        (c.requestedDelivery || c.linkSent || c.reason !== "ADDRESS_ISSUE") &&
+        !c.existingBooking
+      ) {
         delete c.action;
         c.phase = "collecting";
         c.attempts = 0;
@@ -415,13 +574,7 @@ export class Agent {
           " · " +
           this.msg(a.body.slot as Slot),
       );
-    return this.reply(
-      a.kind === "address_update"
-        ? "updated"
-        : a.kind === "prepaid"
-          ? "paid"
-          : "returned",
-    );
+    return this.reply(a.kind === "address_update" ? "updated" : "returned");
   }
   private dates(prefix = "") {
     return this.send(
@@ -431,7 +584,8 @@ export class Agent {
   private async address(text: string) {
     const c = this.c;
     c.want = "address_update";
-    if (c.reason === "ADDRESS_ISSUE") c.addressVerified = false;
+    c.addressVerified = false;
+    c.correctingAddress = true;
     if (/(?:\d[. ()-]*){10,}|@|https?:/i.test(text))
       return this.reply("ADDRESS_ISSUE");
     const a = (c.address = addressFields(text, c.address));
@@ -465,6 +619,15 @@ export class Agent {
       "address_update",
       fields,
       this.msg("address_update") + " · " + Object.values(fields).join(", "),
+    );
+  }
+  private requestAcceptance() {
+    const c = this.c;
+    c.phase = "collecting";
+    delete c.action;
+    c.awaitingAcceptance = true;
+    return this.send(
+      this.msg("acceptFirst") + " “" + this.msg("acceptParcel") + "”.",
     );
   }
   async turn(raw: string) {
@@ -527,17 +690,49 @@ export class Agent {
       this.log("Concession declined");
       return this.reply("promise");
     }
+    const command = (
+      key: "bookSlot" | "cashReady" | "acceptParcel" | "checkPayment",
+    ) =>
+      languages.some(
+        (lang) => t.toLowerCase() === say(lang, key).toLowerCase(),
+      );
+    if (c.awaitingAcceptance) {
+      delete c.awaitingAcceptance;
+      if (command("acceptParcel")) {
+        c.parcelAccepted = true;
+        return this.propose(
+          "prepaid",
+          { mode: "prepaid" },
+          this.msg("prepaid"),
+        );
+      }
+      if (affirmative.test(t)) return this.requestAcceptance();
+    }
     if (
-      c.phase === "confirm" &&
-      c.action?.kind === "reattempt" &&
-      c.addressVerified
-    ) {
+      c.linkSent &&
+      !c.paymentVerified &&
+      (command("checkPayment") ||
+        /^(?:paid|i(?:'ve| have)? (?:already )?paid|payment done|payment status|पैसे दे दिए|भुगतान हो गया|பணம் செலுத்தினேன்)[.! ]*$/i.test(
+          t,
+        ))
+    )
+      return this.checkPayment();
+    const cmd = this.slotCommand();
+    if (c.phase === "confirm" && c.action?.kind === "reattempt" && cmd) {
+      c.bookingCommand = cmd;
       if (
-        languages.some(
-          (lang) => t.toLowerCase() === say(lang, "bookSlot").toLowerCase(),
-        )
+        command(cmd) ||
+        (cmd === "cashReady" &&
+          /^(?:yes[, ]+)?(?:i (?:will |can )?(?:have|bring) (?:the )?cash(?: ready)?|cash (?:is|will be) ready)[.!]*$/i.test(
+            t,
+          )) ||
+        (cmd === "acceptParcel" &&
+          /^(?:yes[, ]+)?i (?:will )?accept (?:the |this )?(?:parcel|delivery|order)[.!]*$/i.test(
+            t,
+          ))
       ) {
-        this.log("Customer confirmed slot · v" + c.revision);
+        c.slotConsent = c.action.key;
+        this.log("Customer confirmed " + cmd + " · v" + c.revision);
         return this.apply();
       }
       if (affirmative.test(t)) return this.send(this.bookingPrompt());
@@ -571,7 +766,14 @@ export class Agent {
       this.log("Proposal declined");
       return this.reply("decline");
     }
-    const addressRequired = c.reason === "ADDRESS_ISSUE" && !c.addressVerified;
+    const addressRequired = this.needsAddress();
+    if (
+      c.linkSent &&
+      c.paymentVerified &&
+      !addressRequired &&
+      affirmative.test(t)
+    )
+      return this.delivery();
     if (addressRequired && affirmative.test(t)) return this.needAddress();
     const { intent, similarity } = predict(t);
     if (intent !== "unknown")
@@ -585,6 +787,23 @@ export class Agent {
       c.outcome = "redirect";
       return this.reply("redirect");
     }
+    // A rejected option is not consent to return the entire parcel.
+    if (
+      /\b(?:cancel|remove|withdraw|stop)\s+(?:my |the |this )?(?:payment|link|prepaid|upi|booking|slot|reschedule|reattempt|return|rto|address change)|(?:payment|link|slot|booking|return)\s+(?:cancel|रद्द)|(?:लिंक|स्लॉट|भुगतान).{0,8}रद्द|(?:இணைப்பு|நேரம்).{0,8}ரத்து/i.test(
+        t,
+      )
+    ) {
+      if (c.linkSent || c.existingBooking) return this.handoff();
+      delete c.date;
+      delete c.slot;
+      return this.reply("decline");
+    }
+    if (
+      /\b(?:never|didn't|did not|didnt)\s+refuse|refused (?:by mistake|accidentally)|(?:don't|do not) want (?:to )?(?:pay|cash|cod|the morning|the evening|the afternoon|morning|evening|afternoon)\b/i.test(
+        t,
+      )
+    )
+      return this.reply(c.reason);
     if (
       /(?:do not|don't|dont|never)\s+(?:want to |want a |want it )?(cancel|return|send back)|cancel (?:the )?(?:reschedule|reattempt)/i.test(
         t,
@@ -674,18 +893,29 @@ export class Agent {
         t,
       ) ||
         intent === "rto")
-    )
+    ) {
+      delete c.parcelAccepted;
       return this.propose(
         "rto",
         { reason: "Customer confirmed return" },
         this.msg("rto"),
       );
+    }
     const wantsDelivery =
       timing.slot ||
       timing.date ||
       intent === "reattempt" ||
       /reschedule|another attempt|reattempt|retry|dobara|फिर से|மீண்டும்/i.test(t);
-    if (addressRequired) {
+    const mentionsAddress =
+      /\b(?:pincode|pin code|address|landmark|flat|house|plot|pata)\b|पता|पिनकोड|முகவரி|பின்கோடு|\b\d{5,7}\b/i.test(
+        t,
+      ) || intent === "address_update";
+    if (mentionsAddress) {
+      c.correctingAddress = true;
+      c.addressVerified = false;
+      inbound.private = true;
+    }
+    if (addressRequired || mentionsAddress) {
       if (wantsDelivery && !c.existingBooking) {
         c.requestedDelivery = true;
         if (timing.date) c.date = timing.date;
@@ -723,18 +953,15 @@ export class Agent {
         t,
       ) ||
         intent === "prepaid")
-    )
-      return this.propose("prepaid", { mode: "prepaid" }, this.msg("prepaid"));
-    if (
-      /pincode|pin code|address|landmark|flat |house |plot |pata |पता|पिनकोड|முகவரி|பின்கோடு|\b\d{5,7}\b/i.test(
-        t,
-      ) ||
-      intent === "address_update" ||
-      (!timing.date &&
-        !timing.slot &&
-        (c.want === "address_update" ||
-          (c.reason === "ADDRESS_ISSUE" && !c.want)))
     ) {
+      if (timing.slot) c.slot = timing.slot;
+      if (timing.date) c.date = timing.date;
+      if (c.linkSent) return this.checkPayment();
+      if (c.reason === "CUSTOMER_REFUSED" && !c.parcelAccepted)
+        return this.requestAcceptance();
+      return this.propose("prepaid", { mode: "prepaid" }, this.msg("prepaid"));
+    }
+    if (mentionsAddress || addressRequired) {
       inbound.private = true;
       return this.address(t);
     }
@@ -743,6 +970,8 @@ export class Agent {
       if (timing.date) c.date = timing.date;
       return this.delivery();
     }
+    if (c.linkSent && !c.paymentVerified)
+      return this.send(this.paymentPrompt());
     if (++c.unsure >= 3) return this.handoff();
     c.outcome = "redirect";
     return this.reply(c.unsure === 1 ? c.reason : "redirect");

@@ -1,12 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  begin,
-  Agent,
-  brands,
-  restoreAddressCase,
-  type Chat,
-} from "../src/agent";
+import { begin, Agent, brands, restoreCase, type Chat } from "../src/agent";
 import { TmsError, type Intent, type Reason, type Shipment } from "../src/tms";
 import { redact } from "../src/model";
 import { options, schedule } from "../src/fields";
@@ -552,7 +546,7 @@ test("Recover a previously booked address failure without booking again", async 
     date: "2026-12-22",
     slot: "evening",
   });
-  restoreAddressCase(c);
+  restoreCase(c);
   assert.equal(metrics([summary(c)]).rescues, 0);
   await agent.turn("tomorrow morning");
   await agent.turn("Flat 7, Garden Road, near Metro, 400021");
@@ -565,7 +559,7 @@ test("Recover a previously booked address failure without booking again", async 
     date: "2026-12-22",
     slot: "evening",
   });
-  assert.equal(restoreAddressCase(c).phase, "done");
+  assert.equal(restoreCase(c).phase, "done");
 });
 for (const text of [
   "कल शाम",
@@ -599,3 +593,168 @@ test("A failed address write never advances to booking", async () => {
   assert.equal(c.action, undefined);
   assert.equal(c.phase, "collecting");
 });
+
+const correctionText = "Flat 7, Garden Road, near Metro, 400021";
+for (const [reason, command] of [
+  ["CUSTOMER_NOT_REACHABLE", "Book slot"],
+  ["FUTURE_DELIVERY_REQUESTED", "Book slot"],
+  ["COD_NOT_READY", "Cash ready"],
+  ["CUSTOMER_REFUSED", "Accept delivery"],
+] as const) {
+  test(
+    reason + " · correcting the address cannot finish the original task",
+    async () => {
+      const { agent, c, writes } = setup(reason);
+      await agent.turn(correctionText);
+      await agent.turn("yes");
+      assert.equal(c.phase, "collecting");
+      assert.equal(metrics([summary(c)]).resolved, 0);
+      await agent.turn("yes");
+      await agent.turn("tomorrow evening");
+      await agent.turn("yes");
+      assert.deepEqual(
+        writes.map((x) => x.kind),
+        ["address_update"],
+      );
+      await agent.turn(command);
+      assert.deepEqual(
+        writes.map((x) => x.kind),
+        ["address_update", "reattempt"],
+      );
+      assert.equal(c.phase, "done");
+      assert.equal(restoreCase(c).phase, "done");
+    },
+  );
+  test(
+    reason + " · a new, incomplete address blocks the prior slot",
+    async () => {
+      const { agent, c, writes } = setup(reason);
+      await agent.turn("tomorrow morning");
+      await agent.turn("my address is wrong");
+      await agent.turn("evening");
+      await agent.turn("yes");
+      await agent.turn(command);
+      assert.equal(writes.length, 0);
+      assert.notEqual(c.phase, "done");
+    },
+  );
+  test(reason + " · a payment link is not a resolution", async () => {
+    const { agent, c, writes } = setup(reason);
+    await agent.turn("send payment link");
+    if (reason === "CUSTOMER_REFUSED") {
+      await agent.turn("yes");
+      assert.equal(writes.length, 0);
+      await agent.turn("Accept delivery");
+    }
+    await agent.turn("yes");
+    assert.equal(c.phase, "collecting");
+    await agent.turn("send payment link");
+    await agent.turn("yes");
+    await agent.turn("tomorrow evening");
+    await agent.turn("I paid");
+    assert.deepEqual(
+      writes.map((x) => x.kind),
+      ["prepaid"],
+    );
+    const m = metrics([summary(c)]);
+    assert.equal(m.links, 1);
+    assert.equal(m.resolved, 0);
+    await agent.turn("STOP");
+    assert.equal(c.phase, "stopped");
+    assert.deepEqual(
+      writes.map((x) => x.kind),
+      ["prepaid", "opt_out"],
+    );
+  });
+}
+for (const [reason, cmd] of [
+  ["COD_NOT_READY", "Cash ready"],
+  ["CUSTOMER_REFUSED", "Accept delivery"],
+] as const) {
+  test(
+    reason + " · require specific consent on the latest delivery window",
+    async () => {
+      const { agent, c, writes } = setup(reason);
+      await agent.turn("tomorrow morning");
+      await agent.turn("yes");
+      assert.equal(writes.length, 0);
+      await agent.turn("actually evening");
+      await agent.turn("yes");
+      assert.equal(writes.length, 0);
+      await agent.turn(cmd);
+      await agent.turn(cmd);
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].body.slot, "evening");
+      assert.equal(c.phase, "done");
+    },
+  );
+  test(reason + " · an explicit return still works", async () => {
+    const { agent, writes } = setup(reason);
+    await agent.turn("tomorrow morning");
+    await agent.turn("please return it");
+    await agent.turn("yes");
+    assert.deepEqual(
+      writes.map((x) => x.kind),
+      ["rto"],
+    );
+  });
+}
+test("Payment verification uses shipment state before offering a saved slot", async () => {
+  const { port, c, writes } = setup("COD_NOT_READY");
+  let payment_mode = "PREPAID_PENDING";
+  const agent = new Agent(
+    c,
+    {
+      ...port,
+      shipment: async () => ({
+        payment_mode,
+        status: "NDR",
+        opted_out: false,
+        address: {},
+      }),
+    },
+    () => {},
+    () => monday,
+  );
+  await agent.turn("send payment link");
+  await agent.turn("yes");
+  await agent.turn("tomorrow evening");
+  assert.match(await agent.turn("I paid"), /pending/);
+  assert.equal(writes.length, 1);
+  payment_mode = "PREPAID";
+  assert.match(await agent.turn("Check payment"), /2026-12-22 · evening/);
+  await agent.turn("Book slot");
+  assert.deepEqual(
+    writes.map((x) => x.kind),
+    ["prepaid", "reattempt"],
+  );
+  assert.equal(writes[1].requirePrepaid, true);
+});
+test("Historical link-only and edit-only cases reopen without an automatic write", () => {
+  for (const outcome of ["prepaid", "address_update"] as const) {
+    const { c } = setup("CUSTOMER_NOT_REACHABLE");
+    c.phase = "done";
+    c.outcome = outcome;
+    c.verified = monday;
+    restoreCase(c);
+    assert.equal(c.phase, "collecting");
+    assert.equal(metrics([summary(c)]).rescues, 0);
+  }
+});
+
+for (const text of [
+  "cancel the payment link",
+  "cancel this slot",
+  "I did not refuse delivery",
+  "cancel the return",
+  "I don't want cash",
+  "payment link cancel karo",
+  "लिंक रद्द करो",
+]) {
+  test("Rejected option must not trigger RTO · " + text, async () => {
+    const { agent, writes } = setup("CUSTOMER_REFUSED");
+    await agent.turn(text);
+    await agent.turn("yes");
+    assert.equal(writes.length, 0);
+  });
+}

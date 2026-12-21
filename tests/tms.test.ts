@@ -255,3 +255,22 @@ test("Legacy repair permits only the original booked slot and only an address ch
   assert.equal(posts.length, 1);
   assert.match(posts[0], /\/address$/);
 });
+
+test("Do not write a booking if a live preflight shows unsettled payment", async () => {
+  for (const payment_mode of ["PREPAID_PENDING", "COD"]) {
+    let posts = 0;
+    const api = fake(async (_, i) => {
+      if (i.method === "POST") posts++;
+      return Response.json({ status: "NDR", payment_mode });
+    });
+    await assert.rejects(
+      api.commit(
+        "case",
+        { ...op, requirePrepaid: payment_mode === "COD" },
+        () => {},
+      ),
+      /PAYMENT_PENDING/,
+    );
+    assert.equal(posts, 0);
+  }
+});

@@ -6,7 +6,12 @@ export function summary(c: Chat) {
     awb: c.awb,
     brand: c.brand,
     reason: c.reason,
-    addressVerified:c.addressVerified,
+    addressVerified: c.addressVerified,
+    slotConfirmed: !!c.slotConsent,
+    paymentPending:
+      !!c.linkSent &&
+      !c.paymentVerified &&
+      !["done", "stopped", "closed"].includes(c.phase),
     lang: c.lang,
     city: c.address.city,
     attempt: c.attempt,
@@ -68,7 +73,8 @@ export function metrics(
     rate: rows.length ? (100 * rescues) / rows.length : null,
     handoffs: rows.filter((r) => r.phase === "human").length,
     returns: rows.filter((r) => r.outcome === "rto").length,
-    links: rows.filter((r) => r.outcome === "prepaid").length,
+    links: rows.filter((r) => r.paymentPending ?? r.outcome === "prepaid")
+      .length,
     optouts: rows.filter((r) => r.phase === "stopped").length,
     cost,
     perRescue: rescues ? cost / rescues : null,
