@@ -375,10 +375,12 @@ export class Desk extends DurableObject<Env> {
       problem: this.get("problem"),
     });
   }
-  private view(c: Chat) {
-    const { action, address, ndr, ...info } = c;
+  private view(c: Chat, holder = "") {
+    const { action, address, ndr, lease, ...info } = c;
     return {
       ...info,
+      busyElsewhere:
+        !!lease && lease.expires > Date.now() && lease.holder !== holder,
       city: address.city,
       messages: c.messages.map((m) =>
         m.private
@@ -458,11 +460,15 @@ export class Desk extends DurableObject<Env> {
       return await this.exclusive(id, async () => {
         const c = this.load(id);
         if (!c) return bad("NOT_FOUND", 404);
-        if (!post) return demo ? json(this.view(c)) : bad("NOT_FOUND", 404);
+        const session = req.headers.get("X-Desk-Session");
+        const holder =
+          session && /^[a-f0-9-]{36}$/.test(session) ? digest(session) : "";
+        if (!post)
+          return demo ? json(this.view(c, holder)) : bad("NOT_FOUND", 404);
         const agent = new Agent(c, tms, this.save);
         let reply = "";
         if (demo && ["claim", "release"].includes(b.op))
-          agent.owner(b.op === "claim");
+          agent.deskAction(b.op, holder);
         else if (
           demo &&
           b.op === "reconcile" &&
@@ -477,12 +483,24 @@ export class Desk extends DurableObject<Env> {
             b.text.length > 1200
           )
             return bad("INVALID_MESSAGE");
-          if (demo && b.op === "desk") agent.operator(b.text);
-          else reply = await agent.turn(b.text);
+          if (demo && b.op === "desk") {
+            if (c.phase !== "human") return bad("NOT_ASSIGNED", 409);
+            if (
+              c.lease &&
+              c.lease.expires > Date.now() &&
+              c.lease.holder !== holder
+            )
+              return bad("ALREADY_ASSIGNED", 409);
+            if (!(await agent.checkActive(tms))) {
+              this.save(c);
+              return bad("INACTIVE_SHIPMENT", 409);
+            }
+            agent.deskAction("desk", holder, b.text);
+          } else reply = await agent.turn(b.text);
         }
         this.save(c);
         return demo
-          ? json(this.view(c))
+          ? json(this.view(c, holder))
           : json({ messages: reply ? [{ text: reply }] : [] });
       });
     } catch (e) {
@@ -515,11 +533,27 @@ export class Desk extends DurableObject<Env> {
         const agent = new Agent(c, tms, this.save);
         if (c.action && ["pending", "stopped"].includes(c.phase))
           await agent.apply(true);
-        else
+        else {
+          if (!c.reminded) {
+            try {
+              if (!(await agent.checkActive(tms))) {
+                this.save(c);
+                return;
+              }
+            } catch {
+              this.db.exec(
+                "UPDATE cases SET due=? WHERE id=?",
+                Date.now() + 60000,
+                id,
+              );
+              return;
+            }
+          }
           agent.tick(
             Number(this.env.REMINDER_MINUTES) * 60000,
             Number(this.env.HANDOFF_MINUTES) * 60000,
           );
+        }
         this.save(c);
       });
     }

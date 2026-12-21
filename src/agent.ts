@@ -76,6 +76,7 @@ export type Chat = {
   at: number;
   start: number;
   phase: Phase;
+  lease?: { holder: string; expires: number };
   reminded?: boolean;
   answered?: boolean;
   action?: Intent;
@@ -156,6 +157,23 @@ export class Agent {
     this.log("Sent to desk");
     return this.reply("human");
   }
+  async checkActive(api: Pick<Tms, "shipment">) {
+    const state = await api.shipment(this.c.awb);
+    if (!state.opted_out && state.status === "NDR") return true;
+    delete this.c.action;
+    delete this.c.lease;
+    this.c.phase = state.opted_out ? "stopped" : "closed";
+    if (state.opted_out) {
+      this.c.outcome = "opt_out";
+      this.c.verified = this.clock();
+    }
+    this.log(
+      state.opted_out
+        ? "External opt-out · sends blocked"
+        : "Shipment no longer open · sends blocked",
+    );
+    return false;
+  }
   tick(reminder: number, handoff: number) {
     const c = this.c;
     if (c.phase !== "waiting" || c.answered) return;
@@ -169,6 +187,22 @@ export class Agent {
       c.outcome = "no_reply";
       this.log("No reply · assigned to desk");
     }
+  }
+  deskAction(op: "claim" | "release" | "desk", holder: string, text = "") {
+    const c = this.c;
+    if (!holder) throw new TmsError(400, "SESSION_REQUIRED");
+    if (c.lease && c.lease.expires > this.clock() && holder !== c.lease.holder)
+      throw new TmsError(409, "ALREADY_ASSIGNED");
+    if (op === "release") {
+      this.owner(false);
+      delete c.lease;
+      return;
+    }
+    if (op === "claim") {
+      if (c.phase === "human") this.log("Desk accepted handoff");
+      else this.owner(true);
+    } else this.operator(text);
+    c.lease = { holder, expires: this.clock() + 300000 };
   }
   owner(take: boolean) {
     const c = this.c;
@@ -236,6 +270,14 @@ export class Agent {
     } catch (e) {
       const code = e instanceof TmsError ? e.code : "UNAVAILABLE";
       this.log("TMS · " + code);
+      if (code === "EXTERNAL_OPT_OUT") {
+        delete c.action;
+        delete c.lease;
+        c.phase = "stopped";
+        c.outcome = "opt_out";
+        c.verified = this.clock();
+        return "";
+      }
       if (a.kind === "opt_out") return recover ? "" : this.reply("stop");
       if (e instanceof TmsError && !e.transient) {
         delete c.action;
@@ -343,6 +385,7 @@ export class Agent {
     };
     c.messages.push(inbound);
     if (opt) {
+      delete c.lease;
       this.log("Suppression active · sends blocked");
       c.action = { kind: "opt_out", body: {}, key: crypto.randomUUID() };
       c.attempts = 0;
@@ -418,10 +461,36 @@ export class Agent {
     )
       return this.reply("decline");
     const timing = schedule(t, this.clock());
+    if (
+      timing.conflict ||
+      /\b(?:next week|next month|next weekend|next (?:mon|tue|wed|thu|fri|sat|sun)|yesterday|last night)|अगले हफ्ते|அடுத்த வாரம்/i.test(
+        t,
+      )
+    ) {
+      delete c.date;
+      delete c.slot;
+      return this.dates();
+    }
+    if (
+      timing.ambiguousSlot ||
+      /\b(?:after|before|by|at|around)\s*\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)\b|\b\d{1,2}:\d\d\b|\b\d{1,2}\s*(?:am|pm)\b/i.test(
+        t,
+      )
+    ) {
+      delete c.slot;
+      if (timing.date) c.date = timing.date;
+      return this.reply("slots");
+    }
     const rejectsPrepaid =
       /(?:no|don't|do not|cannot|can't|not|won't)\s+(?:want |pay |use |switch to )?(?:online|prepaid|upi)|(?:online|prepaid|upi)\s+nahi|ऑनलाइन.*नहीं|ஆன்லைன்.*வேண்டாம்/i.test(
         t,
       );
+    const rejectsReturn =
+      /(?:cancel|return|wapas|vapas)\s+(?:mat|nahi)|(?:वापस|रद्द).{0,10}(?:मत|नहीं)|திருப்பி.{0,16}வேண்டாம்/i.test(
+        t,
+      );
+    if (rejectsReturn && !timing.date && !timing.slot)
+      return this.reply("decline");
     if (rejectsPrepaid && !timing.slot && !timing.date)
       return this.reply("decline");
     const rejectsSlot =
@@ -465,6 +534,7 @@ export class Agent {
       return this.reply("redirect");
     if (
       !rejectsPrepaid &&
+      !rejectsReturn &&
       !rejectsSlot &&
       (/(?:never|not|didn.t|did not) (?:place|order|my order)|cancel|don.t want|do not want|send (?:it )?back|\breturn\b|refuse|wapas|vapas|nahi chahiye|nahi kiya|वापस|रद्द|नहीं किया|नहीं चाहिए|திருப்பி|ரத்து|வேண்டாம்/i.test(
         t,

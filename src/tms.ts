@@ -210,34 +210,42 @@ export class Tms {
   }
   async commit(awb: string, a: Intent, trace: Trace, recover = false) {
     const path = "shipments/" + encodeURIComponent(awb);
-    let check = recover;
+    let check = recover || a.kind !== "opt_out";
+    let attempted = recover;
+    const suppressed = (s: Shipment) => {
+      if (a.kind !== "opt_out" && s.opted_out)
+        throw new TmsError(409, "EXTERNAL_OPT_OUT");
+    };
     return this.retry(async () => {
       if (check) {
         const existing = await this.once<Shipment>(path);
-        if (matches(existing, a)) {
+        suppressed(existing);
+        if (attempted && matches(existing, a)) {
           trace("Verified from shipment after uncertain response");
           return existing;
         }
         if (
-          existing.opted_out ||
-          (["RTO_CONFIRMED", "REATTEMPT_SCHEDULED"].includes(existing.status) &&
-            a.kind !== "opt_out")
+          a.kind !== "opt_out" &&
+          (existing.status !== "NDR" || matches(existing, a))
         )
           throw new TmsError(409, "STATE_CONFLICT");
       }
       check = true;
+      attempted = true;
       const res = await this.once<Shipment>(
         path + "/" + routes[a.kind],
         a.body,
         a.key,
       );
+      suppressed(res);
       if (!matches(res, a)) throw new TmsError(502, "UNVERIFIED");
       return res;
     }, trace).catch(async (error) => {
       // The last permitted POST can lose its response as well. Do one final
       // read before the caller puts the intent on the durable retry queue.
-      if (error instanceof TmsError && error.status >= 500) {
+      if (attempted && error instanceof TmsError && error.status >= 500) {
         const receipt = await this.once<Shipment>(path);
+        suppressed(receipt);
         if (matches(receipt, a)) {
           trace("Verified on final shipment read");
           return receipt;

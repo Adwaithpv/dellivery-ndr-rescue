@@ -130,6 +130,12 @@ export function language(t: string, prior: Language): Language {
 }
 export function stop(t: string) {
   return (
+    /^(?:please\s+)?(?:stop|unsubscribe|opt[ -]?out)\s*[,!.;:–—-]\s*.+/i.test(
+      t,
+    ) ||
+    /\b(?:remove me from (?:your|the) (?:list|mailing list)|leave me alone|stop (?:these|your|all) (?:texts|messages|notifications|sms)|no more notifications)\b/i.test(
+      t,
+    ) ||
     /^(?:please\s+)?(?:stop(?:\s+(?:please|now|it|all))?|unsubscribe|opt[ -]?out|end)[\s.!?]*$/i.test(
       t
         .trim()

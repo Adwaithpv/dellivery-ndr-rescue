@@ -38,6 +38,7 @@ import type { Summary, metrics } from "../src/metrics";
 import { languages, reasons, type Language, type Reason } from "../src/tms";
 import "./style.css";
 type Detail = Omit<Chat, "address" | "action" | "ndr"> & {
+  busyElsewhere?: boolean;
   city: string;
   proposal?: string;
 };
@@ -118,22 +119,28 @@ const fmt = (t: string) =>
   t
     .replace(/_/g, " ")
     .replace(/\b[A-Z ]{4,}\b/g, (x) => x[0] + x.slice(1).toLowerCase());
+const session = sessionStorage.getItem("desk-session") || crypto.randomUUID();
+sessionStorage.setItem("desk-session", session);
 async function api(path: string, body?: object) {
   const response = await fetch(
     "/api/" + path,
     body
       ? {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            "X-Desk-Session": session,
+          },
           body: JSON.stringify(body),
         }
-      : {},
+      : { headers: { "X-Desk-Session": session } },
   );
   const data: any = await response.json();
   if (!response.ok)
     throw Error(
       (
         {
+          ALREADY_ASSIGNED: "Another operator is handling this chat.",
           RATE_LIMIT: "TMS limit reached. Retry in a minute.",
           UNSAFE_PROMISE: "Avoid incentives, guarantees and payment links.",
           INACTIVE_SHIPMENT: "This shipment is closed or opted out.",
@@ -417,6 +424,13 @@ function Composer({
     )
       set("");
   };
+  if (desk && c.busyElsewhere)
+    return (
+      <div className="ended">
+        Another operator is handling this chat. Their claim expires after five
+        minutes of inactivity.
+      </div>
+    );
   if (!active(c.phase) && !human)
     return (
       <div className="ended">
@@ -527,7 +541,7 @@ function Details({
             <b>{v}</b>
           </div>
         ))}
-        {(active(c.phase) || c.phase === "human") && (
+        {(active(c.phase) || (c.phase === "human" && !c.busyElsewhere)) && (
           <button
             disabled={busy}
             className="outline claim"

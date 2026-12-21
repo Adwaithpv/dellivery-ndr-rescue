@@ -8,7 +8,15 @@ export function options(now: number) {
     .filter((t) => new Date(t).getUTCDay() !== 0)
     .map(iso);
 }
-export function schedule(t: string, now: number) {
+export function schedule(
+  t: string,
+  now: number,
+): {
+  date: string | undefined;
+  slot: Slot | undefined;
+  conflict: boolean;
+  ambiguousSlot: boolean;
+} {
   const correction = t.split(
     /\b(?:but|instead try|rather|actually)\b|लेकिन|ஆனால்/i,
   );
@@ -19,16 +27,39 @@ export function schedule(t: string, now: number) {
     " ",
   );
   const base = now + 19800000;
+  // Ask about conflicting calendar references, including a weekday that
+  // contradicts a relative date. An explicit correction replaces the old one.
+  const refs =
+    t.match(
+      /\d{4}-\d\d?-\d\d?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d+\s*(?:days?|din|दिन|நாள்)|day after (?:tomorrow|tmrw)|parso|परसों|நாளை\s*மறுநாள்|two days|three days|tomorrow|tmrw|tmr\b|\bkal\b|कल|நாளை|naalai|today|aaj|आज|இன்று|\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b|रविवार|सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|ஞாயிறு|திங்கள்|செவ்வாய்|புதன்|வியாழன்|வெள்ளி|சனி/gi,
+    ) ?? [];
+  const conflict: boolean =
+    refs.length > 1 && new Set(refs.map((r) => schedule(r, now).date)).size > 1;
   const day = /(\d{4}-\d\d?-\d\d?)/.exec(t);
+  const local = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/.exec(t);
+  const explicit =
+    day?.[1]
+      .split("-")
+      .map((x) => x.padStart(2, "0"))
+      .join("-") ??
+    (local
+      ? (options(now).find(
+          (d) =>
+            d.endsWith(
+              "-" + local[2].padStart(2, "0") + "-" + local[1].padStart(2, "0"),
+            ) &&
+            (!local[3] || d.slice(0, 4).endsWith(local[3])),
+        ) ?? "outside window")
+      : undefined);
   const relative = /(\d+)\s*(?:days?|din|दिन|நாள்)/i.exec(t);
   const weekday = [
-    /sunday|रविवार|ஞாயிறு|ravivar/i,
-    /monday|सोमवार|திங்கள்/i,
-    /tuesday|मंगलवार|செவ்வாய்/i,
-    /wednesday|बुधवार|புதன்/i,
-    /thursday|गुरुवार|வியாழன்/i,
-    /friday|शुक्रवार|வெள்ளி/i,
-    /saturday|शनिवार|சனி/i,
+    /sunday|\bsun\b|रविवार|ஞாயிறு|ravivar/i,
+    /monday|\bmon\b|सोमवार|திங்கள்/i,
+    /tuesday|\btue\b|मंगलवार|செவ்வாய்/i,
+    /wednesday|\bwed\b|बुधवार|புதன்/i,
+    /thursday|\bthu\b|गुरुवार|வியாழன்/i,
+    /friday|\bfri\b|शुक्रवार|வெள்ளி/i,
+    /saturday|\bsat\b|शनिवार|சனி/i,
   ].findIndex((r) => r.test(t));
   const offset = relative
     ? Number(relative[1])
@@ -44,7 +75,7 @@ export function schedule(t: string, now: number) {
               ? (weekday - new Date(base).getUTCDay() + 7) % 7
               : null;
   const date =
-    day?.[1] ??
+    explicit ??
     (offset === null
       ? undefined
       : offset > 3
@@ -57,7 +88,12 @@ export function schedule(t: string, now: number) {
       : /evening|sha+m|शाम|மாலை/i.test(t)
         ? "evening"
         : undefined;
-  return { date, slot };
+  const alternatives = [
+    /morning|sub[ah]+|सुबह|காலை|savera/i,
+    /afternoon|noon|dop[ae]?h?a?r|दोपहर|மதியம்/i,
+    /evening|sha+m|शाम|மாலை/i,
+  ].filter((r) => r.test(t));
+  return { date, slot, conflict, ambiguousSlot: alternatives.length > 1 };
 }
 export type Address = {
   city: string;

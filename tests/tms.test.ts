@@ -27,10 +27,10 @@ test("Write commits but reply disappears. Read-back avoids a second POST.", asyn
   const api = fake(async (path, init) => {
     methods.push(init.method);
     if (init.method === "POST") throw Error("timeout after commit");
-    return Response.json(result);
+    return Response.json(methods.length === 1 ? { status: "NDR" } : result);
   });
   await api.commit("case", op, () => {});
-  assert.deepEqual(methods, ["POST", "GET"]);
+  assert.deepEqual(methods, ["GET", "POST", "GET"]);
 });
 test("Two failures before success use the same body and key", async () => {
   const seen: string[] = [];
@@ -173,4 +173,49 @@ test("Final POST commits despite losing the last response", async () => {
   const receipt = await api.commit("case", op, () => {});
   assert.equal(receipt.status, result.status);
   assert.equal(posts, 3);
+});
+
+for (const state of [
+  { status: "DELIVERED" },
+  { status: "RTO_CONFIRMED" },
+  result,
+  { status: "NDR", opted_out: true },
+]) {
+  test(
+    "First submission checks external state before any POST · " +
+      JSON.stringify(state),
+    async () => {
+      const calls: string[] = [];
+      const api = fake(async (_, i) => {
+        calls.push(i.method);
+        return Response.json(state);
+      });
+      await assert.rejects(
+        api.commit("case", op, () => {}),
+        /STATE_CONFLICT|EXTERNAL_OPT_OUT/,
+      );
+      assert.deepEqual(calls, ["GET"]);
+    },
+  );
+}
+test("100 simultaneous requests share one persistent rolling budget", async () => {
+  let t = 1000;
+  const state = { times: [] as number[], until: 0 };
+  const burst = async () => {
+    const limiter = new Limiter(
+      state,
+      () => {},
+      () => t,
+    );
+    const results = await Promise.allSettled(
+      Array.from({ length: 100 }, () => limiter.take()),
+    );
+    for (const r of results)
+      if (r.status === "rejected") assert.equal(r.reason.code, "RATE_LIMIT");
+    return results.filter((r) => r.status === "fulfilled").length;
+  };
+  assert.equal(await burst(), 28);
+  assert.equal(await burst(), 0);
+  t += 60010;
+  assert.equal(await burst(), 28);
 });

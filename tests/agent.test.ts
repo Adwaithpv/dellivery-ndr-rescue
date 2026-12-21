@@ -324,3 +324,85 @@ test("Operator replies are guarded in Hindi and mask location details", () => {
   agent.operator("Is it near River Street?");
   assert.equal(c.messages.at(-1)?.private, true);
 });
+
+for (const input of [
+  "tomorrow Thursday afternoon",
+  "next week evening",
+  "tomorrow 5pm",
+  "कल सुबह शाम",
+  "நாளை காலை மாலை",
+  "today tomorrow evening",
+  "tomorrow at 10:30",
+]) {
+  test("Clarify conflicting or unsupported request · " + input, async () => {
+    const { agent, c, writes } = setup();
+    await agent.turn("tomorrow morning");
+    await agent.turn(input);
+    assert.equal(c.action, undefined);
+    await agent.turn("yes");
+    assert.equal(writes.length, 0);
+  });
+}
+for (const [input, date] of [
+  ["23/12/26 evening", "2026-12-23"],
+  ["Tue morning", "2026-12-22"],
+  ["कल मंगलवार शाम", "2026-12-22"],
+  ["wapas mat karo kal shaam", "2026-12-22"],
+  ["वापस मत भेजो कल शाम", "2026-12-22"],
+]) {
+  test("Schedule accurately · " + input, async () => {
+    const { agent, c } = setup();
+    await agent.turn(input);
+    assert.equal(c.action?.kind, "reattempt");
+    assert.equal(c.action?.body.date, date);
+  });
+}
+test("Desk ownership survives competing replies and expires after inactivity", async () => {
+  const { agent, advance, c } = setup();
+  agent.deskAction("claim", "a");
+  advance(240000);
+  agent.deskAction("desk", "a", "How can I help?");
+  advance(70000);
+  assert.throws(
+    () => agent.deskAction("desk", "b", "reply"),
+    /ALREADY_ASSIGNED/,
+  );
+  assert.throws(() => agent.deskAction("release", "b"), /ALREADY_ASSIGNED/);
+  assert.equal(c.messages.length, 2);
+  advance(240000);
+  agent.deskAction("claim", "b");
+  agent.deskAction("release", "b");
+  assert.equal(c.lease, undefined);
+  assert.equal(c.phase, "collecting");
+});
+test("STOP from a customer overrides an active operator", async () => {
+  const { agent, c, writes } = setup();
+  agent.deskAction("claim", "a");
+  await agent.turn("STOP, I already told you");
+  assert.equal(writes[0].kind, "opt_out");
+  assert.equal(c.lease, undefined);
+  assert.equal(await agent.turn("please deliver"), "");
+});
+test("External suppression blocks reminder and operator sends", async () => {
+  const { agent, c, advance } = setup();
+  advance(1800001);
+  assert.equal(
+    await agent.checkActive({
+      shipment: async () => ({ opted_out: true, status: "NDR" }) as Shipment,
+    }),
+    false,
+  );
+  agent.tick(1800000, 3600000);
+  assert.equal(c.messages.length, 1);
+  assert.throws(() => agent.operator("hello"), /NOT_ASSIGNED/);
+});
+test("External suppression during confirmation causes no outbound reply", async () => {
+  const { agent, c, port } = setup();
+  await agent.turn("tomorrow evening");
+  port.commit = async () => {
+    throw new TmsError(409, "EXTERNAL_OPT_OUT");
+  };
+  assert.equal(await agent.turn("yes"), "");
+  assert.equal(c.phase, "stopped");
+  assert.equal(c.action, undefined);
+});
