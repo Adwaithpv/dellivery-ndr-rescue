@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars*
+.env*
+!.env.example
+private/
+*.jsonl
+*.zip
+*.log
+*.sqlite*
+.wrangler-*
+*.tsbuildinfo
+.DS_Store
