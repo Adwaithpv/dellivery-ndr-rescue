@@ -1,0 +1,1063 @@
+import React, { useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Inbox,
+  Search,
+  ArrowUpRight,
+  ChevronRight,
+  PackageCheck,
+  Headset,
+  Send,
+  Plus,
+  MessagesSquare,
+  RefreshCw,
+  Timer,
+  CheckCheck,
+  Activity,
+  ListFilter,
+  ChartNoAxesCombined,
+  Hand,
+  ShieldCheck,
+  CornerUpLeft,
+  Boxes,
+  X,
+  PackageOpen,
+  ArrowLeft,
+  IndianRupee,
+  ArrowRight,
+  CalendarDays,
+  CircleCheck,
+  PhoneMissed,
+  WalletCards,
+  Undo2,
+  AlertCircle,
+  MapPin,
+} from "lucide-react";
+import type { Chat } from "../src/agent";
+import type { Summary, metrics } from "../src/metrics";
+import { languages, reasons, type Language, type Reason } from "../src/tms";
+import "./style.css";
+type Detail = Omit<Chat, "address" | "action" | "ndr"> & {
+  city: string;
+  proposal?: string;
+};
+type Row = Pick<Summary, "awb" | "reason" | "brand" | "lang" | "city" | "at">;
+type Data = {
+  rows: Summary[];
+  backlog: Row[];
+  size: number;
+  metrics: ReturnType<typeof metrics>;
+  problem?: string;
+  feed?: { at: number; page: number; total: number };
+};
+const names = {
+  CUSTOMER_NOT_REACHABLE: "Unreachable",
+  FUTURE_DELIVERY_REQUESTED: "Later delivery",
+  ADDRESS_ISSUE: "Address issue",
+  COD_NOT_READY: "Cash unavailable",
+  CUSTOMER_REFUSED: "Refused delivery",
+};
+const icons = {
+  CUSTOMER_NOT_REACHABLE: PhoneMissed,
+  FUTURE_DELIVERY_REQUESTED: CalendarDays,
+  ADDRESS_ISSUE: MapPin,
+  COD_NOT_READY: WalletCards,
+  CUSTOMER_REFUSED: Undo2,
+};
+const langs = { en: "English", hi: "Hindi", ta: "Tamil", hinglish: "Hinglish" };
+const states = {
+  waiting: "Awaiting reply",
+  collecting: "In conversation",
+  confirm: "Confirming",
+  pending: "Verifying",
+  human: "Needs desk",
+  done: "Resolved",
+  stopped: "Opted out",
+  closed: "Closed",
+};
+const outcomes: Record<string, string> = {
+  reattempt: "Rescheduled",
+  rto: "Returned",
+  address_update: "Address updated",
+  prepaid: "Link sent",
+  opt_out: "Opted out",
+};
+const views = ["Inbox", "NDR feed", "Performance"];
+const zone = "Asia/Kolkata";
+const hour = (t: number) =>
+  new Date(t).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: zone,
+  });
+const day = (t: number) =>
+  new Date(t).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: zone,
+  });
+const stamp = (t: number) => (day(t) === day(Date.now()) ? hour(t) : day(t));
+const dur = (t: number | null) =>
+  t == null
+    ? "—"
+    : t < 60000
+      ? "<1 min"
+      : t >= 3600000
+        ? Math.floor(t / 3600000) + "h " + Math.floor((t / 60000) % 60) + "m"
+        : Math.floor(t / 60000) + " min";
+const pct = (v: number | null) =>
+  v == null ? "—" : Number(v.toFixed(1)) + "%";
+const active = (s: string) => ["waiting", "confirm", "collecting"].includes(s);
+const chatId = new URLSearchParams(location.search).get("chat");
+const route = chatId && /^[a-f0-9-]{36}$/.test(chatId) ? chatId : null;
+const status = (r: Detail | Summary) =>
+  outcomes[r.outcome || ""] || states[r.phase];
+const fmt = (t: string) =>
+  t
+    .replace(/_/g, " ")
+    .replace(/\b[A-Z ]{4,}\b/g, (x) => x[0] + x.slice(1).toLowerCase());
+async function api(path: string, body?: object) {
+  const response = await fetch(
+    "/api/" + path,
+    body
+      ? {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {},
+  );
+  const data: any = await response.json();
+  if (!response.ok)
+    throw Error(
+      (
+        {
+          RATE_LIMIT: "TMS limit reached. Retry in a minute.",
+          UNSAFE_PROMISE: "Avoid incentives, guarantees and payment links.",
+          INACTIVE_SHIPMENT: "This shipment is closed or opted out.",
+        } as Record<string, string>
+      )[data.error] || fmt(data.error || "Request failed"),
+    );
+  return data;
+}
+function Logo() {
+  return (
+    <div className="logo">
+      <img src="/mark.svg" alt="" />
+      Relay
+    </div>
+  );
+}
+function Badge({ r }: { r: Detail | Summary }) {
+  return (
+    <span className={"badge " + r.phase + " " + r.outcome}>{status(r)}</span>
+  );
+}
+function Face({ name }: { name: string }) {
+  return (
+    <span className={"face c" + ((name.charCodeAt(0) + name.length) % 6)}>
+      {name
+        .split(" ")
+        .map((w) => w[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase()}
+    </span>
+  );
+}
+function Cards({ m }: { m: Data["metrics"] }) {
+  return (
+    <div className="cards">
+      {[
+        { label: "Contacted", n: m.contacted, icon: MessagesSquare },
+        { label: "Resolved", n: m.resolved, icon: PackageCheck },
+        { label: "Rescue rate", n: pct(m.rate), icon: Activity },
+        { label: "Median resolution", n: dur(m.median), icon: Timer },
+      ].map(({ label, n, icon: I }) => (
+        <div key={label}>
+          <i>
+            <I size={20} />
+          </i>
+          <div>
+            <small>{label}</small>
+            <strong>{n}</strong>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+function Stats({ data }: { data: Data }) {
+  const m = data.metrics;
+  const progress = m.contacted ? (100 * m.within) / m.contacted : null;
+  return (
+    <div className="reports">
+      <article className="panel">
+        <h2>
+          <Activity /> Pilot objectives
+        </h2>
+        <p>
+          Measured across started conversations, including historical cases. All
+          times in IST.
+        </p>
+        {[
+          [
+            "Contact within 30 min",
+            pct(progress),
+            "100% target",
+            m.within + " of " + m.contacted + " first messages within SLA",
+          ],
+          [
+            "Return to origin",
+            "—",
+            "Below 24%",
+            "31% baseline · awaiting final returns",
+          ],
+          [
+            "Successful reattempts",
+            "—",
+            "Above 70%",
+            "Awaiting final courier delivery scans",
+          ],
+          [
+            "Median resolution",
+            dur(m.median),
+            "Under 2 hours",
+            "Failed attempt to verified change or return",
+          ],
+        ].map(([l, v, g, n]) => (
+          <div className="goal" key={l}>
+            <div>
+              <b>{l}</b>
+              <small>{n}</small>
+            </div>
+            <div>
+              <strong>{v}</strong>
+              <small>{g}</small>
+            </div>
+          </div>
+        ))}
+        <div className="note">
+          <ShieldCheck />
+          Final delivery and return rates require downstream courier scans. A
+          booking alone cannot establish delivery.
+        </div>
+      </article>
+      <article className="panel">
+        <h2>
+          <Boxes /> Failure mix
+        </h2>
+        <p>Conversations by originating NDR reason</p>
+        {reasons.map((k) => {
+          const n = data.rows.filter((x) => x.reason === k).length;
+          return (
+            <div className="bar" key={k}>
+              <div>
+                {names[k]}
+                <b>{n}</b>
+              </div>
+              <progress max={m.contacted || 1} value={n} />
+            </div>
+          );
+        })}
+        <div className="note">
+          <Headset />
+          {m.handoffs} with operators · {m.replied} replies · {m.optouts}{" "}
+          opt-outs
+        </div>
+      </article>
+      <article className="panel">
+        <h2>
+          <IndianRupee /> Cost per rescue
+        </h2>
+        <strong className="number">
+          {m.perRescue == null ? "—" : "₹" + m.perRescue.toFixed(2)}
+        </strong>
+        <p>
+          ₹{m.cost.toFixed(2)} estimated spend across {m.rescues} rescues.
+          Finance review above ₹10. Includes configured chat fees and prorated
+          hosting. Local inference carries no token fees. Excludes staff time.
+        </p>
+      </article>
+      <article className="panel">
+        <h2>
+          <PackageCheck /> What counts
+        </h2>
+        <p>
+          {m.rescues} verified reattempts or corrected addresses ÷ {m.contacted}{" "}
+          contacts = {pct(m.rate)} rescue proxy. Resolved adds {m.returns}{" "}
+          confirmed returns. {m.links} payment{" "}
+          {m.links === 1 ? "link awaits" : "links await"} settlement. No final
+          delivery is assumed.
+        </p>
+      </article>
+    </div>
+  );
+}
+function Messages({ c }: { c: Detail }) {
+  const bottom = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = bottom.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [c.id, c.messages.length]);
+  return (
+    <div className="messages" ref={bottom}>
+      <div className="date">
+        {day(c.start) === day(Date.now()) ? "Today" : day(c.start)} · IST
+      </div>
+      {c.messages.map((m, i) => (
+        <div className={"bubble " + m.role} key={i}>
+          <div className="sender">
+            {m.role === "customer"
+              ? "Customer"
+              : m.role === "desk"
+                ? "Desk operator"
+                : "Relay assistant"}
+          </div>
+          <span>{m.text}</span>
+          <div className="time">
+            {hour(m.at)} {m.role !== "customer" && <CheckCheck size={14} />}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+function Composer({
+  c,
+  customer,
+  busy,
+  action,
+}: {
+  c: Detail;
+  customer: boolean;
+  busy: boolean;
+  action: (body: object) => Promise<boolean>;
+}) {
+  const [text, set] = useState("");
+  const human = c.phase === "human";
+  const desk = human && !customer;
+  const choices = {
+    en: ["Yes, correct", "No"],
+    hi: ["हाँ, सही है", "नहीं"],
+    ta: ["ஆம், சரி", "இல்லை"],
+    hinglish: ["Haan sahi hai", "Nahi"],
+  };
+  const hint =
+    c.phase === "confirm"
+      ? choices[c.lang]
+      : {
+          CUSTOMER_NOT_REACHABLE: ["Tomorrow morning", "Kal shaam"],
+          ADDRESS_ISSUE: ["Flat 7, Garden Road, near Metro, 400021"],
+          FUTURE_DELIVERY_REQUESTED: [
+            "Tomorrow evening",
+            "Day after tomorrow morning",
+          ],
+          CUSTOMER_REFUSED: ["Please return it", "Try again tomorrow morning"],
+          COD_NOT_READY: ["Send a UPI link", "कल सुबह आइए"],
+        }[c.reason];
+  const send = async (t: string) => {
+    if (
+      !busy &&
+      t.trim() &&
+      (await action({ op: desk ? "desk" : "customer", text: t.trim() }))
+    )
+      set("");
+  };
+  if (!active(c.phase) && !human)
+    return (
+      <div className="ended">
+        <CircleCheck />
+        {status(c)} ·{" "}
+        {c.phase === "pending"
+          ? "Checking the transport system"
+          : "Conversation ended"}
+      </div>
+    );
+  return (
+    <div className="composer">
+      <div className="quick">
+        {desk ? (
+          <>
+            <Headset size={15} /> Operator reply · automation paused
+          </>
+        ) : human ? (
+          "Connected to an operator"
+        ) : (
+          <>
+            {hint.map((x) => (
+              <button disabled={busy} key={x} onClick={() => send(x)}>
+                {x}
+              </button>
+            ))}
+          </>
+        )}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(text);
+        }}
+      >
+        <input
+          value={text}
+          onChange={(e) => set(e.target.value)}
+          placeholder={
+            desk
+              ? "Reply as operator…"
+              : customer
+                ? "Type a message…"
+                : "Reply as customer…"
+          }
+          aria-label="Message"
+          maxLength={1200}
+        />
+        <button
+          className="primary"
+          disabled={busy || !text.trim()}
+          aria-label="Send"
+        >
+          <Send size={17} />
+        </button>
+      </form>
+    </div>
+  );
+}
+function Details({
+  c,
+  busy,
+  action,
+  back,
+}: {
+  c: Detail;
+  busy: boolean;
+  back: () => void;
+  action: (body: object) => Promise<boolean>;
+}) {
+  const I = icons[c.reason];
+  return (
+    <section className="detail panel">
+      <div className="meta">
+        <h3>
+          <button
+            aria-label="Back to chat"
+            className="detailbtn"
+            onClick={back}
+          >
+            <ArrowLeft />
+          </button>
+          Shipment details
+        </h3>
+        <div className="reason">
+          <I size={16} />
+          {names[c.reason]}
+        </div>
+        {c.reason === "ADDRESS_ISSUE" && (
+          <div className="pin">
+            <ShieldCheck size={15} />
+            {c.log
+              .slice()
+              .reverse()
+              .find((l) => l.what.startsWith("Pincode"))?.what ||
+              "Serviceability pending"}
+          </div>
+        )}
+        {[
+          ["AWB", c.awb],
+          ["Destination", c.city],
+          ["Attempt", String(c.attempt)],
+          ["Language", langs[c.lang]],
+          ["Failed at", day(c.at) + " · " + hour(c.at)],
+        ].map(([key, v]) => (
+          <div className="pair" key={key}>
+            <span>{key}</span>
+            <b>{v}</b>
+          </div>
+        ))}
+        {(active(c.phase) || c.phase === "human") && (
+          <button
+            disabled={busy}
+            className="outline claim"
+            onClick={() =>
+              action({ op: c.phase === "human" ? "release" : "claim" })
+            }
+          >
+            {c.phase === "human" ? (
+              <>
+                <CornerUpLeft />
+                Return to assistant
+              </>
+            ) : (
+              <>
+                <Hand />
+                Take over chat
+              </>
+            )}
+          </button>
+        )}
+        {c.proposal && ["pending", "stopped"].includes(c.phase) && (
+          <button
+            className="outline claim"
+            disabled={busy}
+            onClick={() => action({ op: "reconcile" })}
+          >
+            <RefreshCw />
+            Check write
+          </button>
+        )}
+      </div>
+      <div className="trail">
+        <h3>Activity timeline</h3>
+        {c.log
+          .slice()
+          .reverse()
+          .map((x, i) => (
+            <div className="step" key={i}>
+              <b>{fmt(x.what)}</b>
+              <small>
+                {day(x.at)} · {hour(x.at)}
+              </small>
+            </div>
+          ))}
+      </div>
+    </section>
+  );
+}
+function NewCase({
+  close,
+  onCreate,
+  busy,
+}: {
+  close: () => void;
+  onCreate: (body: object) => void;
+  busy: boolean;
+}) {
+  const [lang, L] = useState<Language>("en"),
+    [reason, R] = useState<Reason>(reasons[0]);
+  return (
+    <div className="overlay" onClick={close}>
+      <article
+        className="dialog panel"
+        role="dialog"
+        aria-label="Start a case"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="between">
+          <h2>New sandbox case</h2>
+          <button onClick={close} aria-label="Close">
+            <X />
+          </button>
+        </div>
+        <p>
+          Create a synthetic shipment in the TMS and open a customer chat. Use
+          sample details only.
+        </p>
+        <label>
+          Failure reason
+          <select value={reason} onChange={(e) => R(e.target.value as Reason)}>
+            {reasons.map((r) => (
+              <option key={r} value={r}>
+                {names[r]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Customer language
+          <select value={lang} onChange={(e) => L(e.target.value as Language)}>
+            {languages.map((l) => (
+              <option key={l} value={l}>
+                {langs[l]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          disabled={busy}
+          className="primary"
+          onClick={() => onCreate({ reason, lang })}
+        >
+          {busy ? "Opening…" : "Start conversation"}
+          <ArrowRight />
+        </button>
+      </article>
+    </div>
+  );
+}
+
+function App() {
+  const [data, D] = useState<Data>(),
+    [tab, T] = useState(0),
+    [id, select] = useState(route || ""),
+    [current, C] = useState<Detail>(),
+    [busy, B] = useState(false),
+    [error, E] = useState(""),
+    [modal, M] = useState(false);
+  const [filter, F] = useState("All"),
+    [search, S] = useState(""),
+    [show, H] = useState(false),
+    [mobile, U] = useState("list"),
+    [reason, R] = useState(""),
+    [locale, L] = useState(""),
+    [brand, Brand] = useState(""),
+    [phase, P] = useState("");
+  const request = useRef(0);
+  const feed = tab === 1;
+  const refresh = async () => {
+    const n = ++request.current;
+    try {
+      const [d, c] = await Promise.all([
+        route
+          ? undefined
+          : api(feed ? "desk?q=" + encodeURIComponent(search) : "desk"),
+        id ? api("cases/" + id) : undefined,
+      ]);
+      if (request.current !== n) return;
+      if (d) {
+        D(d);
+        if (!id && d.rows.length) select(d.rows[0].id);
+      }
+      if (c) C(c);
+    } catch (e) {
+      E((e as Error).message);
+    }
+  };
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(
+      () => {
+        if (!document.hidden && !busy) refresh();
+      },
+      feed ? 60000 : 8000,
+    );
+    return () => clearInterval(timer);
+  }, [id, feed, feed ? search : "", busy]);
+  const mutate = async (body: object, create = false) => {
+    B(true);
+    E("");
+    request.current++;
+    try {
+      const c = await api(create ? "start" : "cases/" + id, body);
+      request.current++;
+      C(c);
+      select(c.id);
+      if (create) {
+        M(false);
+        S("");
+        T(0);
+        F("All");
+        P("");
+        R("");
+        L("");
+        Brand("");
+        U("chat");
+      }
+      return true;
+    } catch (e) {
+      E((e as Error).message);
+      return false;
+    } finally {
+      B(false);
+    }
+  };
+  const open = (key: string) => {
+    if (busy) return;
+    select(key);
+    U("chat");
+    E("");
+  };
+  const c = current?.id === id ? current : undefined;
+  const alert = error && (
+    <div role="alert" className="alert">
+      <AlertCircle size={17} />
+      {error}
+      <button onClick={() => E("")}>
+        <X size={15} />
+      </button>
+    </div>
+  );
+  if (route)
+    return (
+      <div className="phone">
+        {alert}
+        <section className="panel thread">
+          <header>
+            <Logo />
+            <div className="grow">
+              <b>{c?.brand || "Customer chat"}</b>
+              <small>{c?.awb || "Connecting…"}</small>
+            </div>
+            <ShieldCheck />
+          </header>
+          {c && (
+            <>
+              <Messages c={c} />
+              <Composer c={c} key={c.id} customer busy={busy} action={mutate} />
+            </>
+          )}
+          <small className="notice">
+            Sandbox chat · use synthetic details only
+          </small>
+        </section>
+      </div>
+    );
+  const rows = data?.rows || [],
+    f =
+      filter === "All"
+        ? rows
+        : rows.filter((r) =>
+            filter === "Open"
+              ? active(r.phase)
+              : filter === "Desk"
+                ? r.phase === "human"
+                : ["done", "stopped", "closed"].includes(r.phase),
+          );
+  const list = f.filter(
+    (r) =>
+      (!phase || r.phase === phase) &&
+      (!locale || r.lang === locale) &&
+      (!brand || r.brand === brand) &&
+      (!reason || r.reason === reason) &&
+      [r.awb, r.brand, names[r.reason], r.city, langs[r.lang], status(r)]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+  );
+  const start = (body: object) => mutate(body, true);
+  const mainTab = (i: number) => {
+    T(i);
+    S("");
+    U("list");
+  };
+  return (
+    <>
+      {alert}
+      <div className="top">
+        <div className="nav">
+          <Logo />
+          <nav>
+            {views.map((s, i) => {
+              const Icon = [Inbox, Boxes, ChartNoAxesCombined][i];
+              return (
+                <button
+                  className={tab === i ? "chosen" : ""}
+                  onClick={() => mainTab(i)}
+                  key={s}
+                >
+                  <Icon />
+                  {s}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="sync">
+            <span className={data?.problem ? "orange" : ""} />
+            {data?.problem || "TMS sandbox"}
+          </div>
+          <div className="op">OP</div>
+        </div>
+      </div>
+      <main className={"app view-" + mobile}>
+        <div className="title">
+          <h1>{["Rescue inbox", "NDR feed", "Performance"][tab]}</h1>
+          <div className="grow" />
+          <small className="synced">
+            {data?.feed
+              ? "Synced " + hour(data.feed.at) + " IST"
+              : "Connecting to TMS…"}
+          </small>
+          <button
+            className="outline"
+            onClick={refresh}
+            aria-label="Refresh"
+            title="Refresh"
+          >
+            <RefreshCw />
+          </button>
+          <button className="primary" onClick={() => M(true)}>
+            <Plus />
+            New case
+          </button>
+        </div>
+        {!data ? (
+          <div className="empty">Connecting to the desk…</div>
+        ) : (
+          <>
+            {!feed && <Cards m={data.metrics} />}
+            {tab === 2 ? (
+              <Stats data={data} />
+            ) : feed ? (
+              <section className="panel feed">
+                <div className="between">
+                  <div>
+                    <h2>{data.size.toLocaleString()} uncontacted</h2>
+                    <p>
+                      Showing up to 50 latest matches from synced pages. Open a
+                      record to check its status and start outreach.
+                    </p>
+                  </div>
+                  <div className="search">
+                    <Search />
+                    <input
+                      placeholder="Search feed"
+                      aria-label="Search feed"
+                      value={search}
+                      onChange={(e) => S(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="table">
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          "Brand",
+                          "Shipment",
+                          "Reason",
+                          "City",
+                          "Language",
+                          "Failed at (IST)",
+                          "",
+                        ].map((x) => (
+                          <th key={x}>{x}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.backlog.map((r) => (
+                        <tr key={r.awb}>
+                          <td>
+                            <b>{r.brand}</b>
+                          </td>
+                          <td>{r.awb}</td>
+                          <td>{names[r.reason]}</td>
+                          <td>{r.city}</td>
+                          <td>{langs[r.lang] || "Detect"}</td>
+                          <td>
+                            {day(r.at)} · {hour(r.at)}
+                          </td>
+                          <td>
+                            <button
+                              disabled={busy}
+                              onClick={() => start({ awb: r.awb })}
+                            >
+                              Contact <ChevronRight size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!data.backlog.length && (
+                  <div className="empty">
+                    {data.feed
+                      ? "No matching cases."
+                      : "Waiting for the first page…"}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <div className="workspace">
+                <section className="panel queue">
+                  <div className="tools">
+                    <div className="between">
+                      <h2>
+                        Conversations <span>{list.length}</span>
+                      </h2>
+                      <button
+                        title="Filters"
+                        aria-label="Filters"
+                        className={
+                          show || reason || brand || locale || phase
+                            ? "applied"
+                            : ""
+                        }
+                        onClick={() => H(!show)}
+                      >
+                        <ListFilter />
+                      </button>
+                    </div>
+                    <div className="search">
+                      <Search />
+                      <input
+                        placeholder="Search AWB, brand or city"
+                        aria-label="Search conversations"
+                        value={search}
+                        onChange={(e) => S(e.target.value)}
+                      />
+                      {search && (
+                        <button onClick={() => S("")}>
+                          <X />
+                        </button>
+                      )}
+                    </div>
+                    {show && (
+                      <div className="filters">
+                        <select
+                          value={reason}
+                          onChange={(e) => R(e.target.value)}
+                        >
+                          <option value="">All reasons</option>
+                          {reasons.map((x) => (
+                            <option value={x} key={x}>
+                              {names[x]}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={brand}
+                          onChange={(e) => Brand(e.target.value)}
+                        >
+                          <option value="">All brands</option>
+                          {[...new Set(rows.map((r) => r.brand))].map((x) => (
+                            <option key={x}>{x}</option>
+                          ))}
+                        </select>
+                        <select
+                          value={locale}
+                          onChange={(e) => L(e.target.value)}
+                        >
+                          <option value="">All languages</option>
+                          {languages.map((x) => (
+                            <option key={x} value={x}>
+                              {langs[x]}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={phase}
+                          onChange={(e) => P(e.target.value)}
+                        >
+                          <option value="">All states</option>
+                          {Object.entries(states).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div className="tabs">
+                      {["All", "Open", "Desk", "Closed"].map((k) => (
+                        <button
+                          key={k}
+                          className={filter === k ? "on" : ""}
+                          onClick={() => F(k)}
+                        >
+                          {k}
+                          {k === "Desk" && data.metrics.handoffs > 0
+                            ? " " + data.metrics.handoffs
+                            : ""}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="scroller">
+                    {list.map((r) => (
+                      <button
+                        className={"case " + (r.id === id ? "selected" : "")}
+                        key={r.id}
+                        onClick={() => open(r.id)}
+                      >
+                        <Face name={r.brand} />
+                        <div className="grow">
+                          <div className="between">
+                            <b>{r.brand}</b>
+                            <small>{stamp(r.updated)}</small>
+                          </div>
+                          <div className="sub">
+                            {names[r.reason]} · {r.city}
+                          </div>
+                          <div className="casefoot">
+                            <Badge r={r} />
+                            <small>{langs[r.lang]}</small>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                    {!list.length && (
+                      <div className="empty">
+                        <Inbox />
+                        No matching conversations
+                        <button onClick={() => mainTab(1)}>
+                          Browse the feed
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </section>
+                {c ? (
+                  <>
+                    <section className="thread panel">
+                      <header>
+                        <button className="mobile" onClick={() => U("list")}>
+                          <ArrowLeft />
+                        </button>
+                        <Face name={c.brand} />
+                        <div className="grow">
+                          <b>{c.brand}</b>
+                          <small>
+                            {c.awb} · {langs[c.lang]}
+                          </small>
+                        </div>
+                        <a
+                          className="outline customer"
+                          target="_blank"
+                          rel="noopener"
+                          href={"?chat=" + c.id}
+                        >
+                          Customer view
+                          <ArrowUpRight />
+                        </a>
+                        <button
+                          aria-label="Shipment details"
+                          className="detailbtn"
+                          onClick={() => U(mobile === "info" ? "chat" : "info")}
+                        >
+                          <ListFilter />
+                        </button>
+                      </header>
+                      <Messages c={c} />
+                      <Composer
+                        c={c}
+                        key={c.id + c.phase}
+                        customer={false}
+                        busy={busy}
+                        action={mutate}
+                      />
+                    </section>
+                    <Details
+                      c={c}
+                      busy={busy}
+                      action={mutate}
+                      back={() => U("chat")}
+                    />
+                  </>
+                ) : (
+                  <div className="empty panel welcome">
+                    <PackageOpen />
+                    <h2>{id ? "Opening case…" : "Start a rescue"}</h2>
+                    <p>
+                      Choose an existing shipment or create a synthetic one.
+                    </p>
+                    <button onClick={() => mainTab(1)} className="primary">
+                      Browse NDR feed
+                      <ArrowRight />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+        <footer>
+          <ShieldCheck size={14} /> Synthetic sandbox · Use sample details only{" "}
+          <span>Relay / Dellivery operations</span>
+        </footer>
+      </main>
+      {modal && <NewCase close={() => M(false)} onCreate={start} busy={busy} />}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
