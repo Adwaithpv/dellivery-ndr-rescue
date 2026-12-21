@@ -70,3 +70,19 @@ Application commit `08cf508` is deployed as Cloudflare version `6f89593b-49c0-40
 - A separate synthetic shipment was opted out directly in the sandbox between proposal and confirmation. Confirmation produced no outbound reply and no reattempt event.
 - Contradictory dates, an exact time outside the supported slot format and next-week requests produced no proposal. An explicit Indian day/month/year date produced the requested in-window proposal.
 - A local burst of 100 calls admitted 28, rejected the excess, admitted zero on an immediate repeat and admitted 28 after the rolling window reset. This exercises the limiter only. High-volume end-to-end delivery throughput remains unmeasured.
+
+### Cross-scenario audit · 21 December 2026
+
+Application commit `7350bdc` ran on Cloudflare version `e54567dc-bb0a-4509-8b65-fb638c8fe369`. [CI passed](https://github.com/Adwaithpv/dellivery-ndr-rescue/actions/runs/50813627614). Type checking, the production build, 135 automated tests and 300 of 300 in-sample replays passed. All six live evaluator smoke scenarios passed.
+
+Chrome customer-view tests used synthetic shipments and independent sandbox timeline reads.
+
+| Reason | Intermediate check | Final observation |
+|---|---|---|
+| Unreachable | Address update left the case collecting | One address update followed by one confirmed retry |
+| Future delivery | Switched to prepaid, then requested a new slot | One link event, payment pending and conversation open after reload |
+| Address issue | Tomorrow, evening after six, then yes produced zero changes | One address update, then one separate booking. Duplicate yes did not book. |
+| Cash unavailable | Generic yes after changing the slot produced no event | Cash readiness booked one evening retry. A separate repeated link request produced one link and no booking. |
+| Customer refused | A payment request and generic yes produced no event | Explicit acceptance booked one retry. A separate link cancellation produced zero events before a confirmed return. |
+
+Two concurrent confirmations produced one booking. Separate operator sessions respected ownership. STOP during takeover suppressed twelve concurrent customer turns. Explicit release restored replies. The public page, assets, inbox, feed, tenant isolation and error responses passed. Three pending-link cases appeared open on the desk. The sandbox stayed in PREPAID_PENDING. The subsequent transition to PREPAID was tested with a simulated shipment only.

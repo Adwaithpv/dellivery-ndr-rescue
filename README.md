@@ -29,6 +29,20 @@ The desk is for synthetic cases only. No sign-in or real phone number is needed.
 4. Open **Customer view** in a second tab. Take over from the desk. Send a desk message, reply from the customer tab and return to the assistant. Allow up to eight seconds for polling. STOP during takeover opts the shipment out. Refresh never sends a new greeting. To check operator coordination, open the same case in an independent browser session. After takeover, only the claiming session can send operator replies or release the chat for five minutes after its last operator message. Customer STOP overrides ownership immediately on processing.
 5. Inspect **Performance** for the contact window, median time, rescue proxy, cost, returns, pending payment links and unresolved final-delivery data.
 
+### Test a change of topic
+
+Start any of the five reasons with synthetic details. Check **Activity timeline** after each confirmation.
+
+| Failure reason | Try this detour | What Relay should do |
+|---|---|---|
+| Unreachable | Correct the address first | Keep the chat open for a delivery date and window. |
+| Later delivery | Ask for a payment link | Keep payment pending. **Check payment** reads the shipment and never repeats the link write. |
+| Address issue | Ask for tomorrow evening | Save the preference and verify the corrected address before offering **Book slot**. |
+| Cash unavailable | Choose tomorrow evening and reply yes | Require **Cash ready** to book a cash delivery. A payment link alone leaves the case open. |
+| Refused delivery | Request another attempt | Require **Accept delivery** for the proposed window. A confirmed return is a separate outcome. |
+
+The sandbox API has no documented settlement control. If a test link stays pending, use the operator handoff to inspect the open case. Avoid paying anything.
+
 ## Local setup
 
 Use Node.js 22.13+ and npm. Install dependencies with `npm ci`. Copy `.env.example` to `.dev.vars`. Configure two separate server secrets.

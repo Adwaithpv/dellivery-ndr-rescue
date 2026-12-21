@@ -39,6 +39,14 @@ An address failure stays open when a customer asks for a different time. The age
 
 Older address failures marked resolved solely by a reattempt appear as open in the desk. Their existing booking is preserved. The repair path permits an address POST only if a fresh read matches the previously booked date and slot. A conflicting state requires desk review.
 
+## Deciding when a case can close
+
+A verified address update completes an address failure with no outstanding delivery request. In the other four scenarios the agent returns to the original question or proposes the saved window. Once a customer starts correcting an address, an incomplete correction blocks scheduling across all five reasons.
+
+The agent ties specific booking consent to the current intent key. A changed proposal gets a new key. The customer must acknowledge cash readiness for COD retries and parcel acceptance for retries after refusal. A previously refused parcel also requires explicit acceptance before proposing a payment link. The shipment check blocks an unsettled payment before posting a booking. Confirmed returns, customer opt-outs and policy-driven closures remain distinct outcomes.
+
+A payment link records a pending payment and leaves the composer usable. The agent checks the TMS on a status request and rechecks payment mode before a subsequent prepaid booking. A customer claim of payment cannot settle it. Older link-only cases and unrelated address-only completions reopen on read. Historical cash or refusal bookings without recorded specific consent go to the desk for review. Reading old cases never replays TMS writes.
+
 ## Storage within each Durable Object
 
 | Table | Key and contents |
