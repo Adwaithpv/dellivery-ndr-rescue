@@ -6,6 +6,19 @@ A multilingual delivery recovery agent and operations desk for the India AI Open
 
 [Checks](https://github.com/Adwaithpv/dellivery-ndr-rescue/actions) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Test evidence](docs/evaluation.md) · [Walkthrough](docs/walkthrough.md)
 
+## Review by requirement
+
+| Requirement | Where to verify |
+|---|---|
+| M1 · Discovery | [Two-page discovery note](docs/discovery.md) |
+| M2 · Integration | [Rate limit and recovery](src/tms.ts), [fault tests](tests/tms.test.ts), NDR feed page controls |
+| M3 · Agent | [Turn handling](src/agent.ts), [language and intent](src/model.ts), [localized replies](src/messages.ts) |
+| M4 · Write-back | Shipment details → Activity timeline and [independent TMS checks](scripts/smoke.ts) |
+| M5 · Operations | Inbox → Filters, Customer view, Take over chat and Performance |
+| M6 · Safety | [Opt-outs, masking, consent and operator tests](tests/agent.test.ts) |
+| G1 and G2 | [Replay](scripts/replay.ts), Performance → Cost per rescue, [brand policies](src/agent.ts) |
+| Bonus | Try steps 2 and 3 below on the live link |
+
 ## Try a rescue
 
 The desk is for synthetic cases only. No sign-in or real phone number is needed. The shared sandbox is intentionally accessible to reviewers. Do not enter personal details. The operator view and the customer simulator use the same conversation engine.

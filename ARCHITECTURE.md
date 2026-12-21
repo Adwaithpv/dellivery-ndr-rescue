@@ -39,13 +39,14 @@ The desk and storage in the diagram are instantiated separately in each workspac
 |---|---|
 | settings | Rolling request timestamps, cooldown, poll cursor, sync state. Evaluator credential sealed separately, expiry renewed on a successful start. |
 | feed | NDR ID, AWB, attempt timestamp and a minimal projection of reason, brand, city and language. No names, phone numbers or original addresses. |
+| outreach | One row per NDR awaiting outreach, with attempt and retry times and a minimal projection that excludes phone, customer name and street. |
 | cases | Opaque ID, unique NDR ID, AWB, update and next due times, limited summary and encrypted JSON. The sealed snapshot contains messages, timeline, address fields, ownership phase, reminder state and pending action. |
 
 AES-256-GCM uses a random IV per write and a key derived from a deployment secret. A credential digest routes evaluator traffic, and a random UUID distinguishes individual conversations. Do not rotate the vault secret without migrating or discarding existing test state. The evaluator workspace is cleared after 24 hours of inactivity since its most recent valid start. The demo is persistent. Verifiable opt-out is per shipment in this sandbox because generated shipments reuse the same synthetic phone number. Real messaging requires a verified customer identity and cross-shipment suppression.
 
 ## Polling, capacity and failure budget
 
-The demo starts its alarm on first access. It fetches one 50-row page about every 12 seconds and follows next_page until null. It waits a minute between sweeps. The unique NDR index absorbs overlap. Recent records start automatically, up to three per page. Historical shipments remain visible for manual review. With 40 pages the nominal sweep is around nine minutes. Under a large burst, quota pressure or an outage, contact within 30 minutes is a target, not a guarantee.
+The demo starts its alarm on first access. It fetches one 50-row page about every 12 seconds and follows next_page until null. It waits a minute between sweeps. The unique NDR index absorbs overlap. New records enter a persistent outreach queue. Each alarm processes up to three due jobs, oldest first, independently of the current poll page. Failed checks retry after a minute. Older imports remain available on the paginated feed. The Performance screen displays the SLA cohort start and excludes historical imports from its contact window. The denominator includes newly detected cases still in the queue. With 40 pages the nominal sweep is around nine minutes. Under a large burst, quota pressure or an outage, contact within 30 minutes is a target, not a guarantee.
 
 Per workspace the rolling window admits 28 requests/minute against a limit of 30. Retries use jitter and exponential delay. Retry-After pauses the credential. Reads and writes use up to three tries per operation. Uncertain mutations retry on the alarm with a bounded number of application rounds, then require review. A desk retry keeps the original key. Keep evaluator keys separate from the demo tenant to avoid shared upstream quota.
 

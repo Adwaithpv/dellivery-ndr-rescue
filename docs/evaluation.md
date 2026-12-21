@@ -51,3 +51,11 @@ Tested on 21 December 2026 with application commit `b7e06d8` and Cloudflare Work
 - Two browser windows showed the same Hindi conversation. An operator took over, replied and released the chat. The customer confirmed the next morning. An independent shipment read verified the date, slot and a single reattempt event.
 - A separate test repeated the start request, obtained the same conversation ID, then sent two simultaneous confirmations. One reply contained a receipt, the other was empty, and exactly one reattempt appeared on the TMS timeline.
 - The evaluator used a different tenant from the demo. Its test AWB stayed outside the public inbox. Starting that AWB with the demo credential and opening the evaluation ID through the public case endpoint both returned 404.
+
+### Round 2 audit follow-up
+
+On 21 December 2026, application commit `44e78ab` was deployed as Worker version `26d471fe-654a-4510-8343-d03b53daceac`. All 71 automated tests passed. The local replay passed 300 of 300 supplied cases using the simulator and a Monday IST reference date. This measures the published examples only.
+
+All six live evaluator scenarios passed against the sandbox. Duplicate confirmation, Tamil PIN correction, Hindi prepaid conversion, return and opt-out each produced one expected TMS event. Declining a discount produced none. Invalid requests returned 400 and an unknown conversation returned 404.
+
+Live regression checks verified that declining prepaid while requesting tomorrow evening proposed a reattempt, and changing afternoon to evening updated the proposal before confirmation. The second NDR page returned different records. Four observed silent cases older than 30 minutes had a greeting and one reminder each. This sample does not establish capacity under a burst or eventual delivery outcomes.
