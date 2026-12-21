@@ -86,3 +86,15 @@ Chrome customer-view tests used synthetic shipments and independent sandbox time
 | Customer refused | A payment request and generic yes produced no event | Explicit acceptance booked one retry. A separate link cancellation produced zero events before a confirmed return. |
 
 Two concurrent confirmations produced one booking. Separate operator sessions respected ownership. STOP during takeover suppressed twelve concurrent customer turns. Explicit release restored replies. The public page, assets, inbox, feed, tenant isolation and error responses passed. Three pending-link cases appeared open on the desk. The sandbox stayed in PREPAID_PENDING. The subsequent transition to PREPAID was tested with a simulated shipment only.
+
+### Beyond the pilot pack · 21 December 2026
+
+Application commit `e743152` deployed as Worker `54425203-40cc-48a3-8c9e-277f16dc2e09`. [Deployment code CI](https://github.com/Adwaithpv/dellivery-ndr-rescue/actions/runs/50824613143) and [expanded regression CI](https://github.com/Adwaithpv/dellivery-ndr-rescue/actions/runs/50825799588) passed.
+
+I wrote 32 synthetic conversations with 83 customer turns. Comparing the complete sequences with the pilot file found zero exact duplicates. These are targeted regression cases, not a blind estimate of production accuracy. Before fixes, 5 of the first 24 cases passed. After the initial fixes, 7 of 8 additional cases passed. The eighth exposed an unwanted opt-out when cancelling payment links.
+
+- All [32 challenges](../scripts/challenges.ts) passed through both live evaluator endpoints against a disposable sandbox. The [runner](../scripts/challenge-live.ts) checked replies and independently read the resulting shipment timelines. Eighteen conversations produced no mutations. Fourteen produced exactly the expected 15 events, comprising 8 reattempts, 2 opt-outs, 2 payment links, 2 address updates and 1 return.
+- A separate disposable tenant passed all six original live smoke scenarios. Two simultaneous confirmations produced a single booking. Wrong-tenant access was rejected.
+- Mobile Chrome checks covered all five failure reasons. A synthetic OTP was hidden from the chat and produced no address update. After an address correction, reload and duplicate confirmation, only the explicit Send link action created a payment event. External opt-out blocked a confirmation. Operator takeover, release, competing sessions and twelve simultaneous post-STOP messages also passed.
+- All 168 local tests passed, including one test crossing five proposal types, seven interruptions and four follow-up confirmations for 140 combinations. The simulated pilot replay remained 300/300. These offline combinations do not represent 140 additional live shipments.
+- The sandbox verifies link issuance and pending payment. No real payment was made. Delivery completion and private judging cases remain unobserved.
