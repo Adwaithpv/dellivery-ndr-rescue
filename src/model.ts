@@ -130,6 +130,12 @@ export function language(t: string, prior: Language): Language {
 }
 export function stop(t: string) {
   return (
+    /(?:[,;.!।]\s*|\b(?:and|aur|please|pls)\s+)(?:and\s+)?(?:stop|unsubscribe|opt[ -]?out)(?:\s+please)?[\s.!।]*$/i.test(
+      t,
+    ) ||
+    /(?:msg|message|sms|texts?)\s+(?:bhejna\s+)?(?:mat bhej|band kar)|(?:don't|do not|never) (?:ping|whatsapp) me/i.test(
+      t,
+    ) ||
     /^(?:please\s+)?(?:stop|unsubscribe|opt[ -]?out)\s*[,!.;:–—-]\s*.+/i.test(
       t,
     ) ||
@@ -142,7 +148,7 @@ export function stop(t: string) {
         .replace(/^(?:please|pls)\s+/i, "")
         .replace(/[,!. ]+(please|pls)[.!]*$/i, ""),
     ) ||
-    /\b(?:stop|quit) (?:all messages|all communication|contact|calling|sending|messag|texting|contacting|bhej)|\bno more (?:messages|texts|sms|calls)|\b(?:do not|don't|dont|never) (?:send (?:me )?(?:messages|sms|texts)|text|message|contact|msg|call)|(?:message|msg|bhejna|sms).*band (?:kar|kro)|(?:msg|message) mat (?:kar|bhej)|(?:मैसेज|संदेश|मेसेज).*(?:मत|बंद)|(?:செய்தி|மெசேஜ்).*(?:வேண்டாம்|அனுப்பாத|நிறுத்த)/i.test(
+    /\b(?:stop|quit) (?:all messages|all communication|contact|calling|sending(?!\s+(?:me\s+)?(?:payment|upi|prepaid|the payment|links?))|messag|texting|contacting|bhej)|\bno more (?:messages|texts|sms|calls)|\b(?:do not|don't|dont|never) (?:send (?:me )?(?:messages|sms|texts)|text|message|contact|msg|call)|(?:message|msg|bhejna|sms).*band (?:kar|kro)|(?:msg|message) mat (?:kar|bhej)|(?:मैसेज|संदेश|मेसेज).*(?:मत|बंद)|(?:செய்தி|மெசேஜ்).*(?:வேண்டாம்|அனுப்பாத|நிறுத்த)/i.test(
       t,
     )
   );
@@ -152,7 +158,7 @@ export const concession =
 export const abuse =
   /\b(idiots?|stupid|useless|moron|shut up|go to hell|worst company|pagal|bekaar|bekar|harami|fuck\w*|bastard|chutiya|bakwas|shit)\b|बेकार|बेवकूफ|मूर्ख|गधे|பயனற்ற|முட்டாள்/i;
 export const affirmative =
-  /^(yes|yep|yeah|yup|ok(?:ay)?|sure|confirm(?:ed)?|correct|please do|go ahead|sounds good|that works|do it|haan|han|ha|ji|sahi|theek|bilkul|हाँ|हां|जी|ठीक|सही|ஆம்|சரி|ஆமாம்)(?:[,.!\s，।-]+(?:yes|please|go ahead|do it|that(?:'s| is) (?:right|correct)|correct|right|confirm(?:ed)?|book it|ji|sahi hai|kar do|theek hai|ठीक है|सही है|कर दो|करें|சரி|செய்யுங்கள்))*[!.,\s।]*$/i;
+  /^(yes|yep|yeah|yup|ok(?:ay)?|sure|confirm(?:ed)?|correct|please do|go ahead|sounds good|that works|do it|haan pakka|haan|han|ha|ji|sahi|theek|bilkul|हाँ|हां|जी|ठीक|सही|ஆம்|சரி|ஆமாம்)(?:[,.!\s，।-]+(?:yes|please|go ahead|do it|that(?:'s| is) (?:right|correct)|correct|right|confirm(?:ed)?|book it|ji|sahi hai|kar do|theek hai|ठीक है|सही है|कर दो|करें|சரி|செய்யுங்கள்))*[!.,\s।]*$/i;
 export function redact(t: string) {
   return t.replace(
     /https?:\/\/\S+|\S+@\S+|(?:\+?\d[\s().-]*){6,}|\b[A-Za-z0-9_-]{24,}\b/g,

@@ -415,9 +415,11 @@ function Composer({
   )[c.city];
   const hint =
     c.phase === "confirm"
-      ? c.proposal === "reattempt" && c.bookingCommand
-        ? [say(c.lang, c.bookingCommand), choices[c.lang][1]]
-        : choices[c.lang]
+      ? c.proposal === "prepaid" && c.separateLinkConsent
+        ? [say(c.lang, "sendLink"), choices[c.lang][1]]
+        : c.proposal === "reattempt" && c.bookingCommand
+          ? [say(c.lang, c.bookingCommand), choices[c.lang][1]]
+          : choices[c.lang]
       : c.awaitingAcceptance
         ? [say(c.lang, "acceptParcel"), ret]
         : (c.reason === "ADDRESS_ISSUE" || c.correctingAddress) &&

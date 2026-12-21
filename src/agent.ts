@@ -17,6 +17,7 @@ import {
   stop,
   redact,
 } from "./model";
+import { constraints, pinConflict, sensitiveCode } from "./clarify";
 import { opening, say, type Line } from "./messages";
 import {
   schedule,
@@ -87,6 +88,8 @@ export type Chat = {
   requestedDelivery?: boolean;
   correctingAddress?: boolean;
   linkSent?: boolean;
+  paymentAfterAddress?: boolean;
+  separateLinkConsent?: boolean;
   paymentVerified?: boolean;
   awaitingAcceptance?: boolean;
   parcelAccepted?: boolean;
@@ -314,6 +317,7 @@ export class Agent {
     c.action = { kind, body, key: crypto.randomUUID() };
     delete c.slotConsent;
     delete c.bookingCommand;
+    if (kind !== "prepaid") delete c.separateLinkConsent;
     if (kind === "reattempt") {
       c.bookingCommand = this.slotCommand();
       if (c.linkSent) c.action.requirePrepaid = true;
@@ -326,9 +330,11 @@ export class Agent {
     return this.send(
       summary +
         "\n" +
-        (kind === "reattempt" && c.bookingCommand
-          ? this.bookingPrompt()
-          : this.msg("confirm")),
+        (kind === "prepaid" && c.separateLinkConsent
+          ? this.linkPrompt()
+          : kind === "reattempt" && c.bookingCommand
+            ? this.bookingPrompt()
+            : this.msg("confirm")),
       kind === "address_update",
     );
   }
@@ -353,6 +359,9 @@ export class Agent {
       this.msg(cmd) +
       "”."
     );
+  }
+  private linkPrompt() {
+    return this.msg("bookPrompt") + " “" + this.msg("sendLink") + "”.";
   }
   private paymentPrompt() {
     return this.msg("pendingPayment") + " “" + this.msg("checkPayment") + "”.";
@@ -532,6 +541,19 @@ export class Agent {
     if (a.kind === "address_update") {
       c.addressVerified = true;
       delete c.correctingAddress;
+      if (c.paymentAfterAddress && !c.linkSent && !c.existingBooking) {
+        delete c.paymentAfterAddress;
+        delete c.action;
+        delete c.want;
+        if (c.reason === "CUSTOMER_REFUSED" && !c.parcelAccepted)
+          return this.requestAcceptance();
+        c.separateLinkConsent = true;
+        return this.propose(
+          "prepaid",
+          { mode: "prepaid" },
+          this.msg("updated") + "\n" + this.msg("prepaid"),
+        );
+      }
       if (
         c.reason !== "ADDRESS_ISSUE" &&
         !c.requestedDelivery &&
@@ -635,6 +657,7 @@ export class Agent {
         .trim()
         .normalize("NFKC")
         .replace(/[’‘]/g, "\x27")
+        .replace(/[௦-௯]/g, (d) => String(d.charCodeAt(0) - 0x0be6))
         .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 2406)),
       c = this.c;
     if (c.phase === "stopped") return "";
@@ -651,9 +674,11 @@ export class Agent {
     const previous = c.lang;
     c.lang = language(t, c.lang);
     if (c.lang !== previous) this.log("Language · " + c.lang);
+    const signals = constraints(t);
+    const secret = sensitiveCode.test(t);
     const inbound = {
       role: "customer" as const,
-      text: redact(t),
+      text: secret ? "[private]" : redact(t),
       at: this.clock(),
       private:
         /\b(flat|house|street|road|pincode|landmark|plot|apartment)\b|पिनकोड|முகவரி/i.test(
@@ -670,6 +695,7 @@ export class Agent {
     }
     if (c.phase === "human") return "";
     if (
+      signals.human ||
       !(brands[c.brand] ?? defaults).locales.includes(c.lang) ||
       /\b(human|operator|talk to (a |an )?(agent|person)|representative)\b|इंसान|மனிதர்/i.test(
         t,
@@ -690,12 +716,44 @@ export class Agent {
       this.log("Concession declined");
       return this.reply("promise");
     }
+    if (
+      secret ||
+      signals.wait ||
+      (signals.alreadyPaid && !c.linkSent) ||
+      pinConflict(t)
+    ) {
+      delete c.action;
+      delete c.awaitingAcceptance;
+      delete c.paymentAfterAddress;
+      c.phase = "collecting";
+      if (secret) return this.reply("noCodes");
+      if (signals.alreadyPaid && !c.linkSent) return this.handoff();
+      if (pinConflict(t)) {
+        delete c.address.pincode;
+        c.correctingAddress = true;
+        c.addressVerified = false;
+        inbound.private = true;
+        return this.reply("pin");
+      }
+      delete c.date;
+      delete c.slot;
+      return this.reply("clarify");
+    }
     const command = (
-      key: "bookSlot" | "cashReady" | "acceptParcel" | "checkPayment",
+      key:
+        "sendLink" | "bookSlot" | "cashReady" | "acceptParcel" | "checkPayment",
     ) =>
       languages.some(
         (lang) => t.toLowerCase() === say(lang, key).toLowerCase(),
       );
+    if (
+      c.phase === "confirm" &&
+      c.action?.kind === "prepaid" &&
+      c.separateLinkConsent
+    ) {
+      if (command("sendLink")) return this.apply();
+      if (affirmative.test(t)) return this.send(this.linkPrompt());
+    }
     if (c.awaitingAcceptance) {
       delete c.awaitingAcceptance;
       if (command("acceptParcel")) {
@@ -711,7 +769,8 @@ export class Agent {
     if (
       c.linkSent &&
       !c.paymentVerified &&
-      (command("checkPayment") ||
+      (signals.alreadyPaid ||
+        command("checkPayment") ||
         /^(?:paid|i(?:'ve| have)? (?:already )?paid|payment done|payment status|पैसे दे दिए|भुगतान हो गया|பணம் செலுத்தினேன்)[.! ]*$/i.test(
           t,
         ))
@@ -742,6 +801,8 @@ export class Agent {
       return this.apply();
     }
     const proposed = c.action?.kind;
+    delete c.separateLinkConsent;
+    if (signals.rejectsLink) delete c.paymentAfterAddress;
     // A question about another time invalidates the previous proposal.
     if (
       c.phase === "confirm" &&
@@ -760,6 +821,7 @@ export class Agent {
     c.phase = "collecting";
     delete c.outcome;
     if (/^(no|nah|nahi|nope|नहीं|இல்லை)[!.,\s।]*$/i.test(t)) {
+      delete c.paymentAfterAddress;
       c.want = proposed;
       delete c.slot;
       delete c.date;
@@ -789,10 +851,11 @@ export class Agent {
     }
     // A rejected option is not consent to return the entire parcel.
     if (
-      /\b(?:cancel|remove|withdraw|stop)\s+(?:my |the |this )?(?:payment|link|prepaid|upi|booking|slot|reschedule|reattempt|return|rto|address change)|(?:payment|link|slot|booking|return)\s+(?:cancel|रद्द)|(?:लिंक|स्लॉट|भुगतान).{0,8}रद्द|(?:இணைப்பு|நேரம்).{0,8}ரத்து/i.test(
+      /\b(?:cancel|remove|withdraw|stop)\s+(?:sending (?:me )?)?(?:my |the |this )?(?:payment|link|prepaid|upi|booking|slot|reschedule|reattempt|return|rto|address change)|(?:payment|link|slot|booking|return)\s+(?:cancel|रद्द)|(?:लिंक|स्लॉट|भुगतान).{0,8}रद्द|(?:இணைப்பு|நேரம்).{0,8}ரத்து/i.test(
         t,
       )
     ) {
+      delete c.paymentAfterAddress;
       if (c.linkSent || c.existingBooking) return this.handoff();
       delete c.date;
       delete c.slot;
@@ -805,12 +868,25 @@ export class Agent {
     )
       return this.reply(c.reason);
     if (
+      !signals.rejectsReturn &&
       /(?:do not|don't|dont|never)\s+(?:want to |want a |want it )?(cancel|return|send back)|cancel (?:the )?(?:reschedule|reattempt)/i.test(
         t,
       )
     )
       return this.reply("decline");
     const timing = schedule(t, this.clock());
+    const conflictingReturn =
+      signals.returning &&
+      (signals.payment ||
+        timing.date ||
+        timing.slot ||
+        /\b(?:deliver|retry|reschedule|reattempt)\b|डिलीवरी|டெலிவரி/i.test(t));
+    if (conflictingReturn) {
+      delete c.slot;
+      delete c.date;
+      delete c.paymentAfterAddress;
+      return this.reply("clarify");
+    }
     if (
       timing.conflict ||
       /\b(?:next week|next month|next weekend|next (?:mon|tue|wed|thu|fri|sat|sun)|yesterday|last night)|अगले हफ्ते|அடுத்த வாரம்/i.test(
@@ -835,10 +911,12 @@ export class Agent {
       return this.reply("slots");
     }
     const rejectsPrepaid =
+      signals.rejectsLink ||
       /(?:no|don't|do not|cannot|can't|not|won't)\s+(?:want |pay |use |switch to )?(?:online|prepaid|upi)|(?:online|prepaid|upi)\s+nahi|ऑनलाइन.*नहीं|ஆன்லைன்.*வேண்டாம்/i.test(
         t,
       );
     const rejectsReturn =
+      signals.rejectsReturn ||
       /(?:cancel|return|wapas|vapas)\s+(?:mat|nahi)|(?:वापस|रद्द).{0,10}(?:मत|नहीं)|திருப்பி.{0,16}வேண்டாம்/i.test(
         t,
       );
@@ -847,6 +925,7 @@ export class Agent {
     if (rejectsPrepaid && !timing.slot && !timing.date)
       return this.reply("decline");
     const rejectsSlot =
+      /(?:morning|afternoon|evening)\s+(?:வேண்டாம்|नहीं|nahi[n]?|mat)/i.test(t) ||
       /(?:not |instead of |rather than )(morning|afternoon|evening)|(?:subah|shaam|dopahar) nahi|(?:सुबह|शाम|दोपहर) नहीं|(?:காலை|மதியம்|மாலை) வேண்டாம்/i.test(
         t,
       );
@@ -894,6 +973,7 @@ export class Agent {
       ) ||
         intent === "rto")
     ) {
+      delete c.paymentAfterAddress;
       delete c.parcelAccepted;
       return this.propose(
         "rto",
@@ -916,6 +996,13 @@ export class Agent {
       inbound.private = true;
     }
     if (addressRequired || mentionsAddress) {
+      if (
+        signals.payment &&
+        !rejectsPrepaid &&
+        !c.linkSent &&
+        !c.existingBooking
+      )
+        c.paymentAfterAddress = true;
       if (wantsDelivery && !c.existingBooking) {
         c.requestedDelivery = true;
         if (timing.date) c.date = timing.date;
@@ -938,6 +1025,10 @@ export class Agent {
           return this.address(
             t
               .slice(start)
+              .replace(
+                /\s*[;,.]?\s+(?:and |also |aur )*(?:please )?(?:send|pay|share|switch|upi|payment link|prepaid|online)\b.*$/i,
+                "",
+              )
               .replace(
                 /\s*[,;.]*\s*(?:deliver|tomorrow|today|reschedule)\b.*$/i,
                 "",

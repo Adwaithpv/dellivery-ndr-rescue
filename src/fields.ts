@@ -17,10 +17,46 @@ export function schedule(
   conflict: boolean;
   ambiguousSlot: boolean;
 } {
+  t = t
+    .replace(/\b(?:naalaiku|naalaikku|naaliku|tmro|tmrw|tmr)\b/gi, "tomorrow")
+    .replace(/\b(?:kaalai|kalai|mrng|morn)\b/gi, "morning")
+    .replace(/\b(?:maalai|evng|eve|sham)\b/gi, "evening")
+    .replace(
+      /\b(?:morning|evening|afternoon|today|tomorrow)\s+(?:வேண்டாம்|नहीं|nahi[n]?|mat)\s*/gi,
+      " ",
+    )
+    .replace(
+      /(?:காலை|மாலை|மதியம்|सुबह|शाम|दोपहर)\s+(?:nahi[n]?|not|வேண்டாம்)/gi,
+      " ",
+    );
   const correction = t.split(
     /\b(?:but|instead try|rather|actually)\b|लेकिन|ஆனால்/i,
   );
-  if (correction.length > 1) t = correction.at(-1)!;
+  if (correction.length > 1) {
+    // Keep the day in "tomorrow, but evening please" when only the slot changes.
+    const last = correction.at(-1)!;
+    if (
+      /tomorrow|today|kal\b|parso|aaj|कल|आज|परसों|நாளை|இன்று|day\b|\d{1,2}[/-]\d/i.test(
+        last,
+      )
+    )
+      t = last;
+    else if (
+      /morning|afternoon|evening|subah|sha+m|dopahar|सुबह|शाम|दोपहर|காலை|மாலை|மதியம்/i.test(
+        last,
+      )
+    )
+      t =
+        correction
+          .slice(0, -1)
+          .join(" ")
+          .replace(
+            /morning|afternoon|evening|subah|sha+m|dopahar|सुबह|शाम|दोपहर|காலை|மாலை|மதியம்/gi,
+            " ",
+          ) +
+        " " +
+        last;
+  }
   // Ignore explicitly rejected alternatives before looking for the requested one.
   t = t.replace(
     /\b(?:not|skip|except|instead of|rather than)\s+(?:the\s+)?(?:morning|afternoon|evening|tomorrow|today|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b|(?:subah|shaam|dopahar|kal|aaj)\s+nahi[n]?|(?:सुबह|शाम|दोपहर|कल|आज)\s+नहीं|(?:காலை|மதியம்|மாலை)\s+வேண்டாம்/gi,
@@ -150,5 +186,9 @@ export function addressFields(msg: string, prior: Address) {
     a.line1 = t;
   else if (!lm && !pin && a.line1 && !a.landmark && t.length > 2)
     a.landmark = t;
+  if (prior.line1 && a.line1 !== prior.line1) {
+    if (!lm) delete a.landmark;
+    if (!pin) delete a.pincode;
+  }
   return a;
 }

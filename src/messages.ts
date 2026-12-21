@@ -109,6 +109,19 @@ const copy = {
     "நேரப் பகுதியை மட்டுமே பதிவு செய்ய முடியும். குறிப்பிட்ட நேரத்திற்கு உத்தரவாதம் இல்லை.",
   ],
   operatorHelp: ["Operator", "Operator", "इंसान से बात करें", "மனிதர் உதவி"],
+  clarify: [
+    "I haven’t made a change. Please choose one next step from these options — a delivery time, an address correction, payment help or a return.",
+    "Koi badlav nahi hua. Ek option chuniye — delivery time, pata, payment ya return.",
+    "कोई बदलाव नहीं हुआ। एक विकल्प चुनें — डिलीवरी समय, पता बदलना, भुगतान या वापसी।",
+    "மாற்றம் எதுவும் செய்யவில்லை. நேரம், முகவரி, கட்டணம் அல்லது திருப்பி அனுப்புதல் இவற்றில் ஒன்றைத் தேர்வு செய்யவும்.",
+  ],
+  noCodes: [
+    "Never share an OTP, PIN for payments or password here. For an address, send only the postal code.",
+    "OTP, payment PIN ya password mat bhejiye. Pate ke liye sirf postal code bhejiye.",
+    "ओटीपी, भुगतान पिन या पासवर्ड न भेजें। पते के लिए सिर्फ़ डाक पिनकोड दें।",
+    "ஓடிபி, கட்டண ரகசிய எண் அல்லது கடவுச்சொல்லை அனுப்ப வேண்டாம். முகவரிக்கு அஞ்சல் குறியீடு மட்டும் போதும்.",
+  ],
+  sendLink: ["Send link", "Link bhejo", "लिंक भेजें", "இணைப்பை அனுப்பு"],
   cashReady: ["Cash ready", "Cash taiyar hai", "नकद तैयार है", "பணம் தயார்"],
   acceptParcel: [
     "Accept delivery",
