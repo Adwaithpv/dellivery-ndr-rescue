@@ -35,6 +35,7 @@ import {
   AlertCircle,
   MapPin,
 } from "lucide-react";
+import { say } from "../src/messages";
 import type { Chat } from "../src/agent";
 import type { Summary, metrics } from "../src/metrics";
 import { languages, reasons, type Language, type Reason } from "../src/tms";
@@ -411,8 +412,10 @@ function Composer({
   )[c.city];
   const hint =
     c.phase === "confirm"
-      ? choices[c.lang]
-      : c.reason === "ADDRESS_ISSUE"
+      ? c.proposal === "reattempt" && c.addressVerified
+        ? [say(c.lang, "bookSlot"), choices[c.lang][1]]
+        : choices[c.lang]
+      : c.reason === "ADDRESS_ISSUE" && !c.addressVerified
         ? [
             "Flat 7, Garden Road, " +
               (near ? "Metro " + near : "near Metro") +
@@ -451,6 +454,11 @@ function Composer({
     );
   return (
     <div className="composer">
+      {c.existingBooking && !c.addressVerified && (
+        <small className="address-warning" role="status">
+          {say(c.lang, "alreadyBooked")}
+        </small>
+      )}
       <div className="quick">
         {desk ? (
           <>

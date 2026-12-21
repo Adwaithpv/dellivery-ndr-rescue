@@ -33,6 +33,12 @@ The desk and storage in the diagram are instantiated separately in each workspac
 7. Before a new change, read the shipment again. An external opt-out suppresses the reply. A closed shipment or pre-existing matching change goes to review to avoid claiming another actor’s work. STOP goes directly to the opt-out endpoint. The sandbox has no conditional version check, so another writer could still change state between the read and the POST. `src/tms.ts` sends the same body and Idempotency-Key on replay. After a lost response, read the shipment first. Verify the slot and date, changed address, payment state, RTO state or suppression flag. A match completes the intent without a second POST. On incompatible terminal state, stop and let the desk investigate.
 8. Record masked evidence, then return the new replies. A 422 can trigger correction. Exhausted network retries are explicitly pending and eligible for reconciliation. There is no false success message. An already-dispatched request cannot be recalled by a later STOP.
 
+## Missing address and delivery preferences
+
+An address failure stays open when a customer asks for a different time. The agent saves a tentative window, collects the complete address, checks the PIN and asks for confirmation. Only a verified address update can unlock a new booking. The second prompt requires the localized “Book slot” command so a repeated address confirmation cannot schedule a courier. Exact arrival times are outside the sandbox contract.
+
+Older address failures marked resolved solely by a reattempt appear as open in the desk. Their existing booking is preserved. The repair path permits an address POST only if a fresh read matches the previously booked date and slot. A conflicting state requires desk review.
+
 ## Storage within each Durable Object
 
 | Table | Key and contents |

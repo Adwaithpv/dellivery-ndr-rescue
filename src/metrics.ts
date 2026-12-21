@@ -6,6 +6,7 @@ export function summary(c: Chat) {
     awb: c.awb,
     brand: c.brand,
     reason: c.reason,
+    addressVerified:c.addressVerified,
     lang: c.lang,
     city: c.address.city,
     attempt: c.attempt,

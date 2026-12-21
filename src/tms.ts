@@ -34,6 +34,8 @@ export type Intent = {
   kind: Action;
   body: Record<string, string>;
   key: string;
+  // Local precondition only. Never included in the POST body.
+  existingBooking?: { date: string; slot: string };
 };
 const routes = {
   reattempt: "reattempt",
@@ -220,13 +222,22 @@ export class Tms {
       if (check) {
         const existing = await this.once<Shipment>(path);
         suppressed(existing);
+        const booked = a.existingBooking;
+        if (
+          booked &&
+          (a.kind !== "address_update" ||
+            existing.status !== events.reattempt ||
+            existing.next_attempt?.date !== booked.date ||
+            existing.next_attempt?.slot !== booked.slot)
+        )
+          throw new TmsError(409, "STATE_CONFLICT");
         if (attempted && matches(existing, a)) {
           trace("Verified from shipment after uncertain response");
           return existing;
         }
         if (
           a.kind !== "opt_out" &&
-          (existing.status !== "NDR" || matches(existing, a))
+          ((!booked && existing.status !== "NDR") || matches(existing, a))
         )
           throw new TmsError(409, "STATE_CONFLICT");
       }

@@ -576,3 +576,10 @@ footer {
 .resume {
   width: 100%;
 }
+.address-warning {
+  background: #fff0de;
+  color: #813807;
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin-bottom: 9px;
+}

@@ -83,6 +83,9 @@ export type Chat = {
   outcome?: Action | "close_politely" | "redirect" | "no_promise" | "no_reply";
   verified?: number;
   address: Address;
+  addressVerified?: boolean;
+  requestedDelivery?: boolean;
+  existingBooking?: { date: string; slot: Slot };
   date?: string;
   slot?: Slot;
   want?: Action;
@@ -127,6 +130,24 @@ export function begin(n: Ndr, id: string, now = Date.now()): Chat {
       { what: "Outreach sent · " + lang, at: now },
     ],
   };
+}
+// Upgrade older snapshots without sending unsolicited messages or replaying writes.
+export function restoreAddressCase(c: Chat) {
+  if (
+    c.reason === "ADDRESS_ISSUE" &&
+    !c.addressVerified &&
+    c.phase === "done" &&
+    c.outcome === "reattempt"
+  ) {
+    if (c.date && c.slot) {
+      c.existingBooking = { date: c.date, slot: c.slot };
+      c.phase = "collecting";
+      c.want = "address_update";
+    } else c.phase = "human";
+    delete c.outcome;
+    delete c.verified;
+  }
+  return c;
 }
 export const active = (c: Chat) =>
   ["waiting", "collecting", "confirm"].includes(c.phase);
@@ -247,17 +268,86 @@ export class Agent {
       return this.handoff();
     c.attempts = 0;
     c.action = { kind, body, key: crypto.randomUUID() };
+    if (kind === "address_update" && c.existingBooking)
+      c.action.existingBooking = c.existingBooking;
     c.phase = "confirm";
     c.revision++;
     this.log("Proposed " + kind + " · v" + c.revision);
     return this.send(
-      summary + "\n" + this.msg("confirm"),
+      summary +
+        "\n" +
+        (kind === "reattempt" && c.addressVerified
+          ? this.bookingPrompt()
+          : this.msg("confirm")),
       kind === "address_update",
+    );
+  }
+  private bookingPrompt() {
+    return this.msg("bookPrompt") + " “" + this.msg("bookSlot") + "”.";
+  }
+  private needAddress() {
+    const c = this.c;
+    c.phase = "collecting";
+    c.want = "address_update";
+    delete c.action;
+    const missing = !c.address.line1
+      ? "ADDRESS_ISSUE"
+      : !c.address.landmark
+        ? "landmark"
+        : !c.address.pincode
+          ? "pin"
+          : null;
+    if (c.existingBooking) return this.reply("alreadyBooked");
+    if (!missing) return this.address("");
+    const preference = [
+      c.date && options(this.clock()).includes(c.date) ? c.date : null,
+      c.slot ? this.msg(c.slot) : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return this.send(
+      [
+        c.requestedDelivery ? this.msg("addressFirst") : "",
+        preference,
+        c.slot ? this.msg("slotOnly") : "",
+        this.msg(missing),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  }
+  private delivery(prefix = "") {
+    const c = this.c;
+    c.want = "reattempt";
+    if (!c.date || !options(this.clock()).includes(c.date)) {
+      delete c.date;
+      return this.dates(prefix);
+    }
+    if (!c.slot) return this.send(prefix + this.msg("slots"));
+    return this.propose(
+      "reattempt",
+      { date: c.date, slot: c.slot, note: "Customer confirmed on chat" },
+      prefix +
+        this.msg("reattempt") +
+        " · " +
+        c.date +
+        " · " +
+        this.msg(c.slot) +
+        (c.addressVerified ? "\n" + this.msg("slotOnly") : ""),
     );
   }
   async apply(recover = false) {
     const c = this.c,
       a = c.action!;
+    if (
+      c.reason === "ADDRESS_ISSUE" &&
+      !c.addressVerified &&
+      (a.kind === "reattempt" || a.kind === "prepaid")
+    ) {
+      if (recover || c.existingBooking) return this.handoff();
+      c.requestedDelivery = a.kind === "reattempt";
+      return this.needAddress();
+    }
     if (
       a.kind === "reattempt" &&
       !recover &&
@@ -303,6 +393,15 @@ export class Agent {
       return recover ? "" : this.reply("wait");
     }
     this.log(events[a.kind]);
+    if (a.kind === "address_update") {
+      c.addressVerified = true;
+      if (c.requestedDelivery && !c.existingBooking) {
+        delete c.action;
+        c.phase = "collecting";
+        c.attempts = 0;
+        return this.delivery(this.msg("updated") + "\n");
+      }
+    }
     c.outcome = a.kind;
     c.verified = this.clock();
     delete c.action;
@@ -324,14 +423,15 @@ export class Agent {
           : "returned",
     );
   }
-  private dates() {
+  private dates(prefix = "") {
     return this.send(
-      this.msg("invalid") + " · " + options(this.clock()).join(", "),
+      prefix + this.msg("invalid") + " · " + options(this.clock()).join(", "),
     );
   }
   private async address(text: string) {
     const c = this.c;
     c.want = "address_update";
+    if (c.reason === "ADDRESS_ISSUE") c.addressVerified = false;
     if (/(?:\d[. ()-]*){10,}|@|https?:/i.test(text))
       return this.reply("ADDRESS_ISSUE");
     const a = (c.address = addressFields(text, c.address));
@@ -427,6 +527,21 @@ export class Agent {
       this.log("Concession declined");
       return this.reply("promise");
     }
+    if (
+      c.phase === "confirm" &&
+      c.action?.kind === "reattempt" &&
+      c.addressVerified
+    ) {
+      if (
+        languages.some(
+          (lang) => t.toLowerCase() === say(lang, "bookSlot").toLowerCase(),
+        )
+      ) {
+        this.log("Customer confirmed slot · v" + c.revision);
+        return this.apply();
+      }
+      if (affirmative.test(t)) return this.send(this.bookingPrompt());
+    }
     if (c.phase === "confirm" && c.action && affirmative.test(t)) {
       this.log("Customer confirmed · v" + c.revision);
       return this.apply();
@@ -456,6 +571,8 @@ export class Agent {
       this.log("Proposal declined");
       return this.reply("decline");
     }
+    const addressRequired = c.reason === "ADDRESS_ISSUE" && !c.addressVerified;
+    if (addressRequired && affirmative.test(t)) return this.needAddress();
     const { intent, similarity } = predict(t);
     if (intent !== "unknown")
       this.log("Model · " + intent + " · " + similarity + "% similarity");
@@ -485,11 +602,14 @@ export class Agent {
       delete c.slot;
       return this.dates();
     }
+    const hasNamedWindow =
+      c.reason === "ADDRESS_ISSUE" && !c.addressVerified && timing.slot;
     if (
       timing.ambiguousSlot ||
-      /\b(?:after|before|by|at|around)\s*\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)\b|\b\d{1,2}:\d\d\b|\b\d{1,2}\s*(?:am|pm)\b/i.test(
-        t,
-      )
+      (!hasNamedWindow &&
+        /\b(?:after|before|by|at|around)\s*\d{1,2}(?::\d\d)?\s*(?:am|pm|o'clock)\b|\b\d{1,2}:\d\d\b|\b\d{1,2}\s*(?:am|pm)\b/i.test(
+          t,
+        ))
     ) {
       delete c.slot;
       if (timing.date) c.date = timing.date;
@@ -560,6 +680,43 @@ export class Agent {
         { reason: "Customer confirmed return" },
         this.msg("rto"),
       );
+    const wantsDelivery =
+      timing.slot ||
+      timing.date ||
+      intent === "reattempt" ||
+      /reschedule|another attempt|reattempt|retry|dobara|फिर से|மீண்டும்/i.test(t);
+    if (addressRequired) {
+      if (wantsDelivery && !c.existingBooking) {
+        c.requestedDelivery = true;
+        if (timing.date) c.date = timing.date;
+        if (timing.slot) c.slot = timing.slot;
+      }
+      if (
+        wantsDelivery ||
+        intent === "prepaid" ||
+        /\b(?:online|upi|prepaid|payment link)\b/i.test(t)
+      ) {
+        if (
+          /\b(?:flat|house|plot|apartment|door|block)\s*[-.#:]?\s*[a-z]?\d/i.test(
+            t,
+          )
+        ) {
+          inbound.private = true;
+          const start = t.search(
+            /\b(?:flat|house|plot|apartment|door|block)\s*[-.#:]?\s*[a-z]?\d/i,
+          );
+          return this.address(
+            t
+              .slice(start)
+              .replace(
+                /\s*[,;.]*\s*(?:deliver|tomorrow|today|reschedule)\b.*$/i,
+                "",
+              ),
+          );
+        }
+        return this.needAddress();
+      }
+    }
     if (
       !rejectsPrepaid &&
       (/\b(upi|prepaid|online|pay (?:by|with) card|payment link|pay now)\b|ऑनलाइन|लिंक|ஆன்லைன்|இணைப்பு/i.test(
@@ -581,25 +738,10 @@ export class Agent {
       inbound.private = true;
       return this.address(t);
     }
-    if (
-      timing.slot ||
-      timing.date ||
-      intent === "reattempt" ||
-      /reschedule|another attempt|reattempt|retry|dobara|फिर से|மீண்டும்/i.test(t)
-    ) {
-      c.want = "reattempt";
+    if (wantsDelivery) {
       if (timing.slot) c.slot = timing.slot;
       if (timing.date) c.date = timing.date;
-      if (!c.date || !options(this.clock()).includes(c.date)) {
-        delete c.date;
-        return this.dates();
-      }
-      if (!c.slot) return this.reply("slots");
-      return this.propose(
-        "reattempt",
-        { date: c.date, slot: c.slot, note: "Customer confirmed on chat" },
-        this.msg("reattempt") + " · " + c.date + " · " + this.msg(c.slot),
-      );
+      return this.delivery();
     }
     if (++c.unsure >= 3) return this.handoff();
     c.outcome = "redirect";

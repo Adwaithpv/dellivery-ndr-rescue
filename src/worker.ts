@@ -5,7 +5,13 @@ import {
   createDecipheriv,
   randomBytes,
 } from "node:crypto";
-import { Agent, begin, waitingOnLateReply, type Chat } from "./agent";
+import {
+  Agent,
+  begin,
+  restoreAddressCase,
+  waitingOnLateReply,
+  type Chat,
+} from "./agent";
 import {
   Limiter,
   languages,
@@ -167,7 +173,7 @@ export class Desk extends DurableObject<Env> {
     const row = this.db
       .exec("SELECT payload FROM cases WHERE id=?", id)
       .toArray()[0];
-    return row ? this.open<Chat>(row.payload) : null;
+    return row ? restoreAddressCase(this.open<Chat>(row.payload)) : null;
   }
   private save = (c: Chat) => {
     const publicRow = summary(c);
@@ -330,7 +336,18 @@ export class Desk extends DurableObject<Env> {
     const rows = this.db
       .exec("SELECT summary FROM cases ORDER BY updated DESC")
       .toArray()
-      .map((r) => JSON.parse(String(r.summary)) as Summary);
+      .map((r) => {
+        const row = JSON.parse(String(r.summary)) as Summary;
+        if (
+          row.reason === "ADDRESS_ISSUE" &&
+          row.outcome === "reattempt" &&
+          !row.addressVerified
+        ) {
+          const chat = this.load(row.id);
+          if (chat) return summary(chat);
+        }
+        return row;
+      });
     const q = (url.searchParams.get("q") || "")
       .slice(0, 50)
       .replace(/[%]/g, "");

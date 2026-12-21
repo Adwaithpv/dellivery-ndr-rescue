@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { begin, Agent, brands, type Chat } from "../src/agent";
+import {
+  begin,
+  Agent,
+  brands,
+  restoreAddressCase,
+  type Chat,
+} from "../src/agent";
 import { TmsError, type Intent, type Reason, type Shipment } from "../src/tms";
 import { redact } from "../src/model";
 import { options, schedule } from "../src/fields";
@@ -477,4 +483,119 @@ test("STOP on delayed reply bypasses the shipment read", async () => {
   await agent.turn("STOP");
   assert.equal(c.phase, "stopped");
   assert.equal(writes[0].kind, "opt_out");
+});
+
+test("Wakefit: a delivery preference cannot resolve a missing address", async () => {
+  const { agent, c, writes, pins } = setup("ADDRESS_ISSUE");
+  c.brand = "Wakefit";
+  for (const text of ["can you deliver tomorrow", "evening after 6", "yes"]) {
+    const reply = await agent.turn(text);
+    assert.match(reply, /address/i);
+    assert.equal(c.phase, "collecting");
+    assert.equal(c.action, undefined);
+    assert.equal(writes.length, 0);
+  }
+  assert.equal(c.date, "2026-12-22");
+  assert.equal(c.slot, "evening");
+  await agent.turn("Flat 7, Garden Road, near Metro, 999999");
+  assert.equal(c.action, undefined);
+  await agent.turn("400021");
+  assert.deepEqual(pins, ["999999", "400021"]);
+  assert.equal(agent.c.action?.kind, "address_update");
+  const prompt = await agent.turn("yes");
+  assert.match(prompt, /Book slot/);
+  assert.match(prompt, /2026-12-22 · evening/);
+  assert.match(prompt, /exact time/i);
+  await agent.turn("yes");
+  assert.deepEqual(
+    writes.map((w) => w.kind),
+    ["address_update"],
+  );
+  assert.equal(c.phase, "confirm");
+  await agent.turn("Book slot");
+  assert.equal(c.phase, "done");
+  assert.deepEqual(
+    writes.map((w) => w.kind),
+    ["address_update", "reattempt"],
+  );
+  assert.notEqual(writes[0].key, writes[1].key);
+});
+test("Partial address survives timing detours without mistaking consent for a landmark", async () => {
+  const { agent, c, writes } = setup("ADDRESS_ISSUE");
+  await agent.turn("Flat 7, Garden Road");
+  await agent.turn("tomorrow evening");
+  await agent.turn("yes");
+  assert.equal(c.address.landmark, undefined);
+  await agent.turn("near Metro, 400021");
+  assert.equal(c.action?.body.line1, "Flat 7, Garden Road");
+  assert.equal(c.action?.body.landmark, "Metro");
+  assert.equal(writes.length, 0);
+});
+test("Prior unconfirmed slot is blocked at the commit boundary", async () => {
+  const { agent, c, writes } = setup("ADDRESS_ISSUE");
+  c.phase = "confirm";
+  c.action = {
+    kind: "reattempt",
+    key: "old",
+    body: { slot: "evening", date: "2026-12-22" },
+  };
+  await agent.turn("yes");
+  assert.equal(writes.length, 0);
+  assert.equal(c.phase, "collecting");
+});
+test("Recover a previously booked address failure without booking again", async () => {
+  const { agent, c, writes } = setup("ADDRESS_ISSUE");
+  Object.assign(c, {
+    phase: "done",
+    outcome: "reattempt",
+    verified: monday,
+    date: "2026-12-22",
+    slot: "evening",
+  });
+  restoreAddressCase(c);
+  assert.equal(metrics([summary(c)]).rescues, 0);
+  await agent.turn("tomorrow morning");
+  await agent.turn("Flat 7, Garden Road, near Metro, 400021");
+  await agent.turn("yes");
+  assert.deepEqual(
+    writes.map((w) => w.kind),
+    ["address_update"],
+  );
+  assert.deepEqual(writes[0].existingBooking, {
+    date: "2026-12-22",
+    slot: "evening",
+  });
+  assert.equal(restoreAddressCase(c).phase, "done");
+});
+for (const text of [
+  "कल शाम",
+  "நாளை காலை",
+  "kal subah",
+  "pay online",
+  "tomorrow evening at 6pm",
+]) {
+  test("Address before other changes · " + text, async () => {
+    const { agent, c, writes } = setup("ADDRESS_ISSUE");
+    await agent.turn(text);
+    await agent.turn("yes");
+    assert.equal(c.action, undefined);
+    assert.equal(writes.length, 0);
+    await agent.turn("STOP");
+    assert.deepEqual(
+      writes.map((w) => w.kind),
+      ["opt_out"],
+    );
+  });
+}
+test("A failed address write never advances to booking", async () => {
+  const { agent, c, port } = setup("ADDRESS_ISSUE");
+  port.commit = async () => {
+    throw new TmsError(422, "NOT_SERVICEABLE");
+  };
+  await agent.turn("tomorrow morning");
+  await agent.turn("Flat 7, Garden Road, near Metro, 400021");
+  await agent.turn("yes");
+  assert.equal(c.addressVerified, false);
+  assert.equal(c.action, undefined);
+  assert.equal(c.phase, "collecting");
 });

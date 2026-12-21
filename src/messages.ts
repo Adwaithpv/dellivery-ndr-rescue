@@ -90,6 +90,31 @@ const copy = {
     "आज से तीन दिन के अंदर, रविवार छोड़कर चुनें। उपलब्ध तारीखें",
     "இன்று முதல் மூன்று நாட்களுக்குள் ஞாயிறு தவிர தேர்வு செய்யவும். தேதிகள்",
   ],
+  addressFirst: [
+    "I’ve noted your delivery preference. Nothing is booked yet. First we need to correct the address.",
+    "Delivery preference note kar li. Booking abhi nahi hui. Pehle pata theek karna hai.",
+    "डिलीवरी की पसंद नोट कर ली है। अभी बुकिंग नहीं हुई है। पहले पता ठीक करना होगा।",
+    "விநியோக விருப்பத்தைக் குறித்துள்ளேன். இன்னும் முன்பதிவு செய்யவில்லை. முதலில் முகவரியைத் திருத்த வேண்டும்.",
+  ],
+  alreadyBooked: [
+    "Your delivery slot is already booked, but we still need the correct address. Please share the house number, street, landmark and PIN.",
+    "Slot book ho chuka hai. Ab sahi house number, street, landmark aur PIN bhejiye.",
+    "समय बुक है, लेकिन सही पता चाहिए। मकान नंबर, गली, पहचान की जगह और पिन भेजें।",
+    "நேரம் பதிவு செய்யப்பட்டுள்ளது. சரியான வீட்டு எண், தெரு, அடையாளம் மற்றும் அஞ்சல் குறியீட்டை அனுப்பவும்.",
+  ],
+  slotOnly: [
+    "Only a delivery window can be booked. An exact time isn’t guaranteed.",
+    "Sirf slot book kar sakte hain. Exact time ki guarantee nahi hai.",
+    "सिर्फ़ स्लॉट बुक हो सकता है। सटीक समय की गारंटी नहीं है।",
+    "நேரப் பகுதியை மட்டுமே பதிவு செய்ய முடியும். குறிப்பிட்ட நேரத்திற்கு உத்தரவாதம் இல்லை.",
+  ],
+  bookSlot: ["Book slot", "Slot book karo", "स्लॉट बुक करें", "நேரத்தைப் பதிவு செய்"],
+  bookPrompt: [
+    "To schedule separately, reply",
+    "Booking ke liye alag se likhein",
+    "अलग से बुक करने के लिए लिखें",
+    "தனியாகப் பதிவு செய்ய பதிலளிக்கவும்",
+  ],
   slots: [
     "Morning, afternoon or evening?",
     "Subah, dopahar ya shaam?",

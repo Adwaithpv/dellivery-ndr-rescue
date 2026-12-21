@@ -219,3 +219,39 @@ test("100 simultaneous requests share one persistent rolling budget", async () =
   t += 60010;
   assert.equal(await burst(), 28);
 });
+
+test("Legacy repair permits only the original booked slot and only an address change", async () => {
+  const body = {
+    line1: "Flat 12, Garden Lane",
+    landmark: "Metro",
+    city: "Mumbai",
+    pincode: "400021",
+  };
+  const action: Intent = {
+    kind: "address_update",
+    body,
+    key: "repair",
+    existingBooking: result.next_attempt,
+  };
+  const posts: string[] = [];
+  const api = fake(async (path, i) => {
+    if (i.method === "GET") return Response.json(result);
+    posts.push(path);
+    assert.deepEqual(JSON.parse(i.body), body);
+    return Response.json({ ...result, address: body });
+  });
+  await api.commit("case", action, () => {});
+  await assert.rejects(
+    api.commit(
+      "case",
+      {
+        ...action,
+        existingBooking: { ...result.next_attempt, slot: "evening" },
+      },
+      () => {},
+    ),
+    /STATE_CONFLICT/,
+  );
+  assert.equal(posts.length, 1);
+  assert.match(posts[0], /\/address$/);
+});
