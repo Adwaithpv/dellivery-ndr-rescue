@@ -2,6 +2,8 @@ import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Inbox,
+  Copy,
+  Check,
   Search,
   ArrowUpRight,
   ChevronRight,
@@ -36,7 +38,9 @@ import {
 import type { Chat } from "../src/agent";
 import type { Summary, metrics } from "../src/metrics";
 import { languages, reasons, type Language, type Reason } from "../src/tms";
+import "@fontsource-variable/plus-jakarta-sans/index.css";
 import "./style.css";
+import "./postal.css";
 type Detail = Omit<Chat, "address" | "action" | "ndr"> & {
   busyElsewhere?: boolean;
   city: string;
@@ -490,6 +494,33 @@ function Composer({
     </div>
   );
 }
+function ShipmentNumber({ value }: { value: string }) {
+  const [feedback, set] = useState("");
+  useEffect(() => {
+    if (feedback) {
+      const timer = setTimeout(() => set(""), 1900);
+      return () => clearTimeout(timer);
+    }
+  }, [feedback]);
+  return (
+    <button
+      className="copy"
+      title="Copy shipment number"
+      aria-label={"Copy shipment number " + value}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          set("Copied");
+        } catch {
+          set("Select to copy");
+        }
+      }}
+    >
+      <span aria-live="polite">{feedback || value}</span>
+      {feedback === "Copied" ? <Check /> : <Copy />}
+    </button>
+  );
+}
 function Details({
   c,
   busy,
@@ -538,7 +569,7 @@ function Details({
         ].map(([key, v]) => (
           <div className="pair" key={key}>
             <span>{key}</span>
-            <b>{v}</b>
+            {key === "AWB" ? <ShipmentNumber key={v} value={v} /> : <b>{v}</b>}
           </div>
         ))}
         {(active(c.phase) || (c.phase === "human" && !c.busyElsewhere)) && (
@@ -599,6 +630,12 @@ function NewCase({
   onCreate: (body: object) => void;
   busy: boolean;
 }) {
+  const dialog = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    dialog.current?.querySelector("select")?.focus();
+    return () => previous?.focus();
+  }, []);
   const [lang, L] = useState<Language>("en"),
     [reason, R] = useState<Reason>(reasons[0]);
   return (
@@ -606,6 +643,25 @@ function NewCase({
       <article
         className="dialog panel"
         role="dialog"
+        aria-modal="true"
+        ref={dialog}
+        onKeyDown={(e) => {
+          if (e.key !== "Tab") return;
+          const controls = dialog.current?.querySelectorAll<HTMLElement>(
+            "button:not(:disabled),select:not(:disabled)",
+          );
+          if (!controls?.length) return;
+          const first = controls[0],
+            last = controls[controls.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          }
+          if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }}
         aria-label="Start a case"
         onClick={(e) => e.stopPropagation()}
       >
@@ -668,6 +724,33 @@ function App() {
     [locale, L] = useState(""),
     [brand, Brand] = useState(""),
     [phase, P] = useState("");
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (modal) M(false);
+        else {
+          H(false);
+          S("");
+        }
+      }
+      if (
+        !modal &&
+        e.key === "/" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !(e.target as HTMLElement).matches("input,select,textarea")
+      ) {
+        const input = document.querySelector<HTMLInputElement>(".search input");
+        if (input?.offsetWidth) {
+          e.preventDefault();
+          input.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", keys);
+    return () => document.removeEventListener("keydown", keys);
+  }, [modal]);
+  const [refreshing, spin] = useState(false);
   const request = useRef(0);
   const feed = tab === 1;
   const [page, setPage] = useState(1);
@@ -813,6 +896,7 @@ function App() {
               const Icon = [Inbox, Boxes, ChartNoAxesCombined][i];
               return (
                 <button
+                  aria-current={tab === i ? "page" : undefined}
                   className={tab === i ? "chosen" : ""}
                   onClick={() => mainTab(i)}
                   key={s}
@@ -832,16 +916,29 @@ function App() {
       </div>
       <main className={"app view-" + mobile}>
         <div className="title">
-          <h1>{["Rescue inbox", "NDR feed", "Performance"][tab]}</h1>
+          <div className="heading">
+            <h1>{["Rescue inbox", "NDR feed", "Performance"][tab]}</h1>
+            <small className="synced">
+              {data?.feed
+                ? "Synced " + hour(data.feed.at) + " IST"
+                : "Connecting to TMS…"}
+            </small>
+          </div>
           <div className="grow" />
-          <small className="synced">
-            {data?.feed
-              ? "Synced " + hour(data.feed.at) + " IST"
-              : "Connecting to TMS…"}
-          </small>
           <button
-            className="outline"
-            onClick={refresh}
+            className={"outline " + (refreshing ? "rotating" : "")}
+            disabled={refreshing}
+            onClick={async () => {
+              spin(true);
+              try {
+                await Promise.all([
+                  refresh(),
+                  new Promise((r) => setTimeout(r, 600)),
+                ]);
+              } finally {
+                spin(false);
+              }
+            }}
             aria-label="Refresh"
             title="Refresh"
           >
@@ -961,6 +1058,7 @@ function App() {
                       </h2>
                       <button
                         title="Filters"
+                        aria-expanded={show}
                         aria-label="Filters"
                         className={
                           show || reason || brand || locale || phase
@@ -980,8 +1078,9 @@ function App() {
                         value={search}
                         onChange={(e) => S(e.target.value)}
                       />
+                      {!search && <kbd>/</kbd>}
                       {search && (
-                        <button onClick={() => S("")}>
+                        <button aria-label="Clear search" onClick={() => S("")}>
                           <X />
                         </button>
                       )}
@@ -1036,6 +1135,7 @@ function App() {
                       {["All", "Open", "Desk", "Closed"].map((k) => (
                         <button
                           key={k}
+                          aria-pressed={filter === k}
                           className={filter === k ? "on" : ""}
                           onClick={() => F(k)}
                         >
@@ -1074,6 +1174,19 @@ function App() {
                       <div className="empty">
                         <Inbox />
                         No matching conversations
+                        <button
+                          onClick={() => {
+                            F("All");
+                            S("");
+                            R("");
+                            L("");
+                            Brand("");
+                            P("");
+                            H(false);
+                          }}
+                        >
+                          Clear filters
+                        </button>
                         <button onClick={() => mainTab(1)}>
                           Browse the feed
                         </button>
@@ -1085,7 +1198,11 @@ function App() {
                   <>
                     <section className="thread panel">
                       <header>
-                        <button className="mobile" onClick={() => U("list")}>
+                        <button
+                          aria-label="Back to inbox"
+                          className="mobile"
+                          onClick={() => U("list")}
+                        >
                           <ArrowLeft />
                         </button>
                         <Face name={c.brand} />
