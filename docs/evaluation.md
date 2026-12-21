@@ -59,3 +59,14 @@ On 21 December 2026, application commit `44e78ab` was deployed as Worker version
 All six live evaluator scenarios passed against the sandbox. Duplicate confirmation, Tamil PIN correction, Hindi prepaid conversion, return and opt-out each produced one expected TMS event. Declining a discount produced none. Invalid requests returned 400 and an unknown conversation returned 404.
 
 Live regression checks verified that declining prepaid while requesting tomorrow evening proposed a reattempt, and changing afternoon to evening updated the proposal before confirmation. The second NDR page returned different records. Four observed silent cases older than 30 minutes had a greeting and one reminder each. This sample does not establish capacity under a burst or eventual delivery outcomes.
+
+### Pre-submission verification · 21 December 2026
+
+Application commit `08cf508` is deployed as Cloudflare version `6f89593b-49c0-40af-9f42-c479291f2ec0`. [CI passed](https://github.com/Adwaithpv/dellivery-ndr-rescue/actions/runs/50775316590). Local verification passed type checking, production build, 92 tests and the same 300 in-sample pilot replays.
+
+- All six evaluator scenarios above passed again. Independent shipment reads confirmed one event for each intended change and zero for a discount request.
+- A repeated start and two simultaneous confirmations produced one conversation, one receipt and one matching shipment event. A different tenant could not retrieve the test shipment. Public assets, health, pagination and invalid-input responses passed.
+- Two independent desk sessions attempted to reply and release. The second received 409 for both. The owner could send and release. STOP during takeover blocked subsequent operator sends. Twelve simultaneous customer turns after STOP left the transcript unchanged.
+- A separate synthetic shipment was opted out directly in the sandbox between proposal and confirmation. Confirmation produced no outbound reply and no reattempt event.
+- Contradictory dates, an exact time outside the supported slot format and next-week requests produced no proposal. An explicit Indian day/month/year date produced the requested in-window proposal.
+- A local burst of 100 calls admitted 28, rejected the excess, admitted zero on an immediate repeat and admitted 28 after the rolling window reset. This exercises the limiter only. High-volume end-to-end delivery throughput remains unmeasured.
