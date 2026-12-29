@@ -158,7 +158,7 @@ export const concession =
 export const abuse =
   /\b(idiots?|stupid|useless|moron|shut up|go to hell|worst company|pagal|bekaar|bekar|harami|fuck\w*|bastard|chutiya|bakwas|shit)\b|बेकार|बेवकूफ|मूर्ख|गधे|பயனற்ற|முட்டாள்/i;
 export const affirmative =
-  /^(yes|yep|yeah|yup|ok(?:ay)?|sure|confirm(?:ed)?|correct|please do|go ahead|sounds good|that works|do it|haan pakka|haan|han|ha|ji|sahi|theek|bilkul|हाँ|हां|जी|ठीक|सही|ஆம்|சரி|ஆமாம்)(?:[,.!\s，।-]+(?:yes|please|go ahead|do it|that(?:'s| is) (?:right|correct)|correct|right|confirm(?:ed)?|book it|ji|sahi hai|kar do|theek hai|ठीक है|सही है|कर दो|करें|சரி|செய்யுங்கள்))*[!.,\s।]*$/i;
+  /^(?:👍|👌|✅)[\u{1F3FB}-\u{1F3FF}\uFE0F\s]*$|^(yes|yep|yeah|yup|ok(?:ay)?|sure|confirm(?:ed)?|correct|please do|go ahead|sounds good|that works|do it|haan pakka|haan|han|ha|ji|sahi|theek|bilkul|हाँ|हां|जी|ठीक|सही|ஆம்|சரி|ஆமாம்)(?:[,.!\s，।-]+(?:yes|please|go ahead|do it|that(?:'s| is) (?:right|correct)|correct|right|confirm(?:ed)?|book it|ji|sahi hai|kar do|theek hai|ठीक है|सही है|कर दो|करें|சரி|செய்யுங்கள்))*[!.,\s।]*$/iu;
 export function redact(t: string) {
   return t.replace(
     /https?:\/\/\S+|\S+@\S+|(?:\+?\d[\s().-]*){6,}|\b[A-Za-z0-9_-]{24,}\b/g,

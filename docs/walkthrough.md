@@ -5,7 +5,7 @@ Use your own words and trace the actual files. Explain what Codex generated and 
 | Minutes | Demonstration or question |
 |---|---|
 | 0–2 | Describe the 40-person desk, the contact delay, the cost of a return and why the first 30 minutes matter. Distinguish the 18% first failure rate from the 31% RTO baseline. |
-| 2–5 | Open an unreachable case, ask for a permitted day in Hinglish, change the slot and confirm once. Find the new event in the timeline. |
+| 2–5 | Open an unreachable case, choose Play the customer, ask for a permitted day in Hinglish, change the slot and confirm once. Find the new event in the timeline. |
 | 5–7 | Create a Tamil address issue. Try 40002, 999999 and 400021 in sequence. Show the retained landmark and PIN check. Avoid using any real address. |
 | 7–10 | In worker.ts trace the supplied key into the isolated desk. In agent.ts find the durable checkpoint. In tms.ts point to matches, the retry path, and the shared limiter. Run the dropped-response test. |
 | 10–12 | Take over and send an operator message. In Customer view type STOP. Show blocked sends and explain why the same phone number is unsafe as an identity in the synthetic sandbox. |

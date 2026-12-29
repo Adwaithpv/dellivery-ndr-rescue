@@ -498,7 +498,7 @@ test("Wakefit: a delivery preference cannot resolve a missing address", async ()
   assert.equal(agent.c.action?.kind, "address_update");
   const prompt = await agent.turn("yes");
   assert.match(prompt, /Book slot/);
-  assert.match(prompt, /2026-12-22 · evening/);
+  assert.match(prompt, /Tuesday,? 22 December · evening/);
   assert.match(prompt, /exact time/i);
   await agent.turn("yes");
   assert.deepEqual(
@@ -722,7 +722,10 @@ test("Payment verification uses shipment state before offering a saved slot", as
   assert.match(await agent.turn("I paid"), /pending/);
   assert.equal(writes.length, 1);
   payment_mode = "PREPAID";
-  assert.match(await agent.turn("Check payment"), /2026-12-22 · evening/);
+  assert.match(
+    await agent.turn("Check payment"),
+    /Tuesday,? 22 December · evening/,
+  );
   await agent.turn("Book slot");
   assert.deepEqual(
     writes.map((x) => x.kind),

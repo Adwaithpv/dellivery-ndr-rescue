@@ -17,11 +17,20 @@ import {
   stop,
   redact,
 } from "./model";
-import { constraints, pinConflict, sensitiveCode } from "./clarify";
-import { opening, say, type Line } from "./messages";
+import {
+  clue,
+  constraints,
+  pinConflict,
+  sensitiveCode,
+  someoneOrdered,
+  type Clue,
+} from "./clarify";
+import { dateLabel, opening, say, type Line } from "./messages";
 import {
   schedule,
   options,
+  openSlots,
+  tooLate,
   addressFields,
   type Slot,
   type Address,
@@ -79,6 +88,13 @@ export type Chat = {
   phase: Phase;
   lease?: { holder: string; expires: number };
   reminded?: boolean;
+  remindedAt?: number;
+  clue?: Clue;
+  value?: number;
+  // Position of the next message to hand to the messaging channel.
+  sent?: number;
+  // One-way fingerprint of the phone number, to honour STOP on every parcel.
+  contact?: string;
   answered?: boolean;
   action?: Intent;
   outcome?: Action | "close_politely" | "redirect" | "no_promise" | "no_reply";
@@ -110,6 +126,8 @@ export function begin(n: Ndr, id: string, now = Date.now()): Chat {
   const pref = n.customer.preferred_language;
   const policy = brands[n.brand] ?? defaults;
   const lang = pref && policy.locales.includes(pref) ? pref : policy.locales[0];
+  const hint = n.clue ?? clue(n.reason_code, n.courier_remark);
+  const value = Number(n.cod_amount);
   return {
     id,
     awb: n.awb,
@@ -120,6 +138,8 @@ export function begin(n: Ndr, id: string, now = Date.now()): Chat {
     at: Date.parse(n.attempted_at),
     start: now,
     attempt: n.attempt_no,
+    clue: hint,
+    value: value > 0 && n.payment_mode !== "PREPAID" ? value : undefined,
     phase: "waiting",
     attempts: 0,
     revision: 0,
@@ -128,7 +148,13 @@ export function begin(n: Ndr, id: string, now = Date.now()): Chat {
     messages: [
       {
         role: "bot",
-        text: opening(lang, n.reason_code, n.brand, policy.formal, !pref),
+        text: opening(
+          lang,
+          hint ?? n.reason_code,
+          n.brand,
+          policy.formal,
+          !pref,
+        ),
         at: now,
       },
     ],
@@ -203,6 +229,9 @@ export const waitingOnLateReply = (c: Chat) =>
   c.outcome === "no_reply" &&
   !c.lease &&
   !c.messages.some((m) => m.role === "desk");
+// A reminder held back overnight still leaves the customer time to answer it.
+export const handoffAt = (c: Chat, reminder: number, handoff: number) =>
+  Math.max(c.start + handoff, (c.remindedAt ?? 0) + handoff - reminder);
 export class Agent {
   constructor(
     public c: Chat,
@@ -224,6 +253,8 @@ export class Agent {
   }
   private msg = (line: Line) => say(this.c.lang, line);
   private reply = (line: Line) => this.send(this.msg(line));
+  // What went wrong, as precisely as the courier told us.
+  private problem = (): Line => this.c.clue ?? this.c.reason;
   private handoff() {
     delete this.c.awaitingAcceptance;
     this.c.phase = "human";
@@ -251,47 +282,54 @@ export class Agent {
   tick(reminder: number, handoff: number) {
     const c = this.c;
     if (c.phase !== "waiting" || c.answered) return;
-    const age = this.clock() - c.start;
-    if (!c.reminded && age >= reminder) {
+    const now = this.clock();
+    if (!c.reminded && now - c.start >= reminder) {
       this.reply("remind");
       c.reminded = true;
+      c.remindedAt = now;
       this.log("Single reminder sent");
-    } else if (c.reminded && age >= handoff) {
+    } else if (c.reminded && now >= handoffAt(c, reminder, handoff)) {
       c.phase = "human";
       c.outcome = "no_reply";
       this.log("No reply · assigned to desk");
     }
   }
-  deskAction(op: "claim" | "release" | "desk", holder: string, text = "") {
+  deskAction(
+    op: "claim" | "release" | "desk",
+    holder: string,
+    text = "",
+    who = "",
+  ) {
+    const by = who && " · " + who;
     const c = this.c;
     if (!holder) throw new TmsError(400, "SESSION_REQUIRED");
     if (c.lease && c.lease.expires > this.clock() && holder !== c.lease.holder)
       throw new TmsError(409, "ALREADY_ASSIGNED");
     if (op === "release") {
-      this.owner(false);
+      this.owner(false, by);
       delete c.lease;
       return;
     }
     if (op === "claim") {
-      if (c.phase === "human") this.log("Desk accepted handoff");
-      else this.owner(true);
-    } else this.operator(text);
+      if (c.phase === "human") this.log("Desk accepted handoff" + by);
+      else this.owner(true, by);
+    } else this.operator(text, by);
     c.lease = { holder, expires: this.clock() + 300000 };
   }
-  owner(take: boolean) {
+  owner(take: boolean, by = "") {
     const c = this.c;
     if (take && active(c)) {
       delete c.action;
       delete c.awaitingAcceptance;
       c.phase = "human";
-      this.log("Desk took over · automation paused");
+      this.log("Desk took over · automation paused" + by);
     } else if (!take && c.phase === "human") {
       c.phase = "collecting";
       delete c.outcome;
-      this.log("Desk released · new confirmation required");
+      this.log("Desk released · new confirmation required" + by);
     } else throw new TmsError(409, "OWNER_CONFLICT");
   }
-  operator(text: string) {
+  operator(text: string, by = "") {
     if (this.c.phase !== "human") throw new TmsError(409, "NOT_ASSIGNED");
     if (
       concession.test(text) ||
@@ -307,7 +345,7 @@ export class Agent {
       text: redact(text),
       at: this.clock(),
     });
-    this.log("Desk replied");
+    this.log("Desk replied" + by);
   }
   private propose(kind: Action, body: Record<string, string>, summary: string) {
     const c = this.c;
@@ -403,8 +441,11 @@ export class Agent {
     c.phase = "collecting";
     c.want = "address_update";
     delete c.action;
+    const late = this.dropLate();
     const missing = !c.address.line1
-      ? "ADDRESS_ISSUE"
+      ? c.reason === "ADDRESS_ISSUE"
+        ? this.problem()
+        : "ADDRESS_ISSUE"
       : !c.address.landmark
         ? "landmark"
         : !c.address.pincode
@@ -413,13 +454,16 @@ export class Agent {
     if (c.existingBooking) return this.reply("alreadyBooked");
     if (!missing) return this.address("");
     const preference = [
-      c.date && options(this.clock()).includes(c.date) ? c.date : null,
+      c.date && options(this.clock()).includes(c.date)
+        ? dateLabel(c.lang, c.date)
+        : null,
       c.slot ? this.msg(c.slot) : null,
     ]
       .filter(Boolean)
       .join(" · ");
     return this.send(
       [
+        late.trim(),
         c.requestedDelivery ? this.msg("addressFirst") : "",
         preference,
         c.slot ? this.msg("slotOnly") : "",
@@ -429,23 +473,47 @@ export class Agent {
         .join("\n"),
     );
   }
+  // Forget a choice whose time has gone today, and say so.
+  private dropLate() {
+    const c = this.c,
+      now = this.clock();
+    if (!c.date || !tooLate(c.date, c.slot, now)) return "";
+    // Keep "evening" when the whole day is over: it still fits another date.
+    if (openSlots(c.date, now).length) delete c.slot;
+    else delete c.date;
+    this.log("Time already gone today · asked again");
+    return this.msg("tooLate") + "\n";
+  }
+  private askSlot(prefix = "") {
+    const { date } = this.c;
+    const open = date ? openSlots(date, this.clock()) : [];
+    return this.send(
+      prefix +
+        (open.length && open.length < 3
+          ? this.msg("stillOpen") +
+            ": " +
+            open.map((s) => this.msg(s)).join(", ")
+          : this.msg("slots")),
+    );
+  }
   private delivery(prefix = "") {
     const c = this.c;
     if (c.linkSent && !c.paymentVerified)
       return this.send(prefix + this.paymentPrompt());
     c.want = "reattempt";
+    prefix += this.dropLate();
     if (!c.date || !options(this.clock()).includes(c.date)) {
       delete c.date;
       return this.dates(prefix);
     }
-    if (!c.slot) return this.send(prefix + this.msg("slots"));
+    if (!c.slot) return this.askSlot(prefix);
     return this.propose(
       "reattempt",
       { date: c.date, slot: c.slot, note: "Customer confirmed on chat" },
       prefix +
         this.msg("reattempt") +
         " · " +
-        c.date +
+        dateLabel(c.lang, c.date) +
         " · " +
         this.msg(c.slot) +
         (c.addressVerified ? "\n" + this.msg("slotOnly") : ""),
@@ -483,12 +551,13 @@ export class Agent {
     if (
       a.kind === "reattempt" &&
       !recover &&
-      !options(this.clock()).includes(a.body.date)
+      (!options(this.clock()).includes(a.body.date) ||
+        tooLate(a.body.date, a.body.slot as Slot, this.clock()))
     ) {
+      // The yes came after the slot closed.
       c.phase = "collecting";
       delete c.action;
-      delete c.date;
-      return this.dates();
+      return this.delivery();
     }
     c.phase = a.kind === "opt_out" ? "stopped" : "pending";
     c.attempts++;
@@ -570,7 +639,7 @@ export class Agent {
               ? this.msg("paymentVerified")
               : c.linkSent
                 ? this.paymentPrompt()
-                : this.msg(c.reason)),
+                : this.msg(this.problem())),
         );
       }
       if (
@@ -592,7 +661,7 @@ export class Agent {
       return this.send(
         this.msg("booked") +
           " · " +
-          a.body.date +
+          dateLabel(c.lang, a.body.date) +
           " · " +
           this.msg(a.body.slot as Slot),
       );
@@ -600,7 +669,12 @@ export class Agent {
   }
   private dates(prefix = "") {
     return this.send(
-      prefix + this.msg("invalid") + " · " + options(this.clock()).join(", "),
+      prefix +
+        this.msg("invalid") +
+        ":\n" +
+        options(this.clock())
+          .map((d) => dateLabel(this.c.lang, d))
+          .join("\n"),
     );
   }
   private async address(text: string) {
@@ -820,6 +894,27 @@ export class Agent {
     delete c.action;
     c.phase = "collecting";
     delete c.outcome;
+    // Answer to "Could someone at home have ordered it?"
+    const asked = c.messages.findLast((m) => m.role === "bot")?.text ?? "";
+    if (languages.some((l) => asked.includes(say(l, "household")))) {
+      const when = schedule(t, this.clock());
+      const ordered =
+        when.date || when.slot
+          ? undefined
+          : affirmative.test(t) || someoneOrdered(t);
+      if (ordered !== undefined) {
+        delete c.clue;
+        this.log(
+          ordered ? "Someone at home ordered it" : "Nobody at home ordered it",
+        );
+        if (ordered) return this.delivery();
+        return this.propose(
+          "rto",
+          { reason: "Customer confirmed return" },
+          this.msg("rto"),
+        );
+      }
+    }
     if (/^(no|nah|nahi|nope|नहीं|இல்லை)[!.,\s।]*$/i.test(t)) {
       delete c.paymentAfterAddress;
       c.want = proposed;
@@ -862,11 +957,16 @@ export class Agent {
       return this.reply("decline");
     }
     if (
-      /\b(?:never|didn't|did not|didnt)\s+refuse|refused (?:by mistake|accidentally)|(?:don't|do not) want (?:to )?(?:pay|cash|cod|the morning|the evening|the afternoon|morning|evening|afternoon)\b/i.test(
+      (signals.mistaken &&
+        !schedule(t, this.clock()).date &&
+        !schedule(t, this.clock()).slot) ||
+      /\b(?:never|didn't|did not|didnt)\s+refuse|(?:don't|do not) want (?:to )?(?:pay|cash|cod|the morning|the evening|the afternoon|morning|evening|afternoon)\b/i.test(
         t,
       )
-    )
-      return this.reply(c.reason);
+    ) {
+      if (c.clue === "household") delete c.clue;
+      return this.reply(this.problem());
+    }
     if (
       !signals.rejectsReturn &&
       /(?:do not|don't|dont|never)\s+(?:want to |want a |want it )?(cancel|return|send back)|cancel (?:the )?(?:reschedule|reattempt)/i.test(
@@ -897,6 +997,26 @@ export class Agent {
       delete c.slot;
       return this.dates();
     }
+    const asksSomethingElse =
+      signals.returning || signals.payment || timing.date || timing.slot;
+    if (signals.needsPerson && !asksSomethingElse) return this.handoff();
+    if (
+      signals.status &&
+      !asksSomethingElse &&
+      !c.linkSent &&
+      !c.existingBooking
+    ) {
+      c.outcome = "redirect";
+      return this.send(this.msg("status") + "\n" + this.msg(this.problem()));
+    }
+    if (
+      !asksSomethingElse &&
+      !this.needsAddress() &&
+      /\bany ?(?:day|time|date)\b|\bkabhi bhi\b|कभी भी|எப்போது வேண்டுமானாலும்/i.test(
+        t,
+      )
+    )
+      return this.delivery();
     const hasNamedWindow =
       c.reason === "ADDRESS_ISSUE" && !c.addressVerified && timing.slot;
     if (
@@ -908,7 +1028,7 @@ export class Agent {
     ) {
       delete c.slot;
       if (timing.date) c.date = timing.date;
-      return this.reply("slots");
+      return this.askSlot();
     }
     const rejectsPrepaid =
       signals.rejectsLink ||
@@ -932,7 +1052,7 @@ export class Agent {
     if (rejectsSlot) delete c.slot;
     if (/not (today|tomorrow)|(?:kal|aaj) nahi|(?:कल|आज) नहीं/i.test(t))
       delete c.date;
-    if (rejectsSlot && !timing.slot) return this.reply("slots");
+    if (rejectsSlot && !timing.slot) return this.askSlot();
     if (
       /\b(?:not today|not tomorrow|kal nahi|aaj nahi)\b|कल नहीं/i.test(t) &&
       !timing.date
@@ -945,7 +1065,7 @@ export class Agent {
       !rejectsSlot &&
       !/instead|actually|\bbut\b/i.test(t)
     )
-      return this.reply("slots");
+      return this.askSlot();
 
     if (
       /(?:\b(?:not|no|don't|cannot|can't) (?:tomorrow|today|morning|evening|afternoon)|(?:kal|aaj|subah|shaam) nahi|कल नहीं)/i.test(
@@ -1040,7 +1160,7 @@ export class Agent {
     }
     if (
       !rejectsPrepaid &&
-      (/\b(upi|prepaid|online|pay (?:by|with) card|payment link|pay now)\b|ऑनलाइन|लिंक|ஆன்லைன்|இணைப்பு/i.test(
+      (/\b(g ?pay|google pay|phone ?pe|paytm|upi|prepaid|online|pay (?:by|with) card|payment link|pay now)\b|ऑनलाइन|लिंक|ஆன்லைன்|இணைப்பு/i.test(
         t,
       ) ||
         intent === "prepaid")
@@ -1065,6 +1185,6 @@ export class Agent {
       return this.send(this.paymentPrompt());
     if (++c.unsure >= 3) return this.handoff();
     c.outcome = "redirect";
-    return this.reply(c.unsure === 1 ? c.reason : "redirect");
+    return this.reply(c.unsure === 1 ? this.problem() : "redirect");
   }
 }

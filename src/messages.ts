@@ -1,4 +1,4 @@
-import type { Language, Reason } from "./tms";
+import type { Language } from "./tms";
 const copy = {
   CUSTOMER_NOT_REACHABLE: [
     "We missed you on our delivery run. Which date and slot work for you?",
@@ -85,10 +85,46 @@ const copy = {
     "அருகிலுள்ள அடையாளம் என்ன?",
   ],
   invalid: [
-    "Choose today or up to three days ahead, excluding Sunday. Available dates",
-    "Aaj se 3 din tak, Sunday chhodkar. Dates",
-    "आज से तीन दिन के अंदर, रविवार छोड़कर चुनें। उपलब्ध तारीखें",
-    "இன்று முதல் மூன்று நாட்களுக்குள் ஞாயிறு தவிர தேர்வு செய்யவும். தேதிகள்",
+    "Choose a date up to three days ahead, excluding Sunday. Available dates",
+    "Agle 3 din tak, Sunday chhodkar. Dates",
+    "अगले तीन दिनों में से, रविवार छोड़कर चुनें। उपलब्ध तारीखें",
+    "அடுத்த மூன்று நாட்களுக்குள் ஞாயிறு தவிர தேர்வு செய்யவும். தேதிகள்",
+  ],
+  tooLate: [
+    "That time can no longer be booked for today.",
+    "Woh samay aaj ke liye ab book nahi ho sakta.",
+    "वह समय आज के लिए अब बुक नहीं हो सकता।",
+    "அந்த நேரத்தை இன்று இனி பதிவு செய்ய முடியாது.",
+  ],
+  stillOpen: [
+    "Still possible today",
+    "Aaj abhi bhi ho sakta hai",
+    "आज अभी भी संभव है",
+    "இன்று இன்னும் முடியும்",
+  ],
+  fixPin: [
+    "The pincode on this order doesn’t match the address. Please share your correct 6-digit pincode, with your house number, street and landmark.",
+    "Order ka pincode pate se match nahi karta. Sahi 6-digit pincode, house number, street aur landmark bhejiye.",
+    "ऑर्डर का पिनकोड पते से मेल नहीं खाता। सही 6 अंकों का पिनकोड, मकान नंबर, गली और पास की कोई निशानी बताइए।",
+    "ஆர்டரில் உள்ள பின்கோடு முகவரியுடன் பொருந்தவில்லை. சரியான 6 இலக்கப் பின்கோடு, வீட்டு எண், தெரு, அருகிலுள்ள அடையாளம் தரவும்.",
+  ],
+  fixHouse: [
+    "The house or flat number is missing from your address. Please share it with your street, landmark and 6-digit pincode.",
+    "Pate mein house ya flat number nahi hai. Woh number, street, landmark aur 6-digit pincode bhejiye.",
+    "पते में मकान या फ़्लैट नंबर नहीं है। वह नंबर, गली, पास की कोई निशानी और 6 अंकों का पिनकोड बताइए।",
+    "முகவரியில் வீட்டு எண் இல்லை. வீட்டு எண், தெரு, அருகிலுள்ள அடையாளம், 6 இலக்கப் பின்கோடு தரவும்.",
+  ],
+  fixLandmark: [
+    "The courier needs a landmark to find you. Please share one, with your house number, street and 6-digit pincode.",
+    "Courier ko landmark chahiye. Landmark, house number, street aur 6-digit pincode bhejiye.",
+    "कूरियर को पास की कोई निशानी चाहिए। निशानी, मकान नंबर, गली और 6 अंकों का पिनकोड बताइए।",
+    "கூரியருக்கு அருகிலுள்ள அடையாளம் தேவை. அடையாளம், வீட்டு எண், தெரு, 6 இலக்கப் பின்கோடு தரவும்.",
+  ],
+  household: [
+    "The courier was told this order isn’t yours. Could someone at home have ordered it?",
+    "Courier ko bataya gaya ki yeh order aapka nahi hai. Kya ghar mein kisi ne order kiya tha?",
+    "कूरियर को बताया गया कि यह ऑर्डर आपका नहीं है। क्या घर में किसी ने ऑर्डर किया था?",
+    "இது உங்கள் ஆர்டர் இல்லை என்று கூரியரிடம் சொல்லப்பட்டது. வீட்டில் யாராவது ஆர்டர் செய்திருக்கலாமா?",
   ],
   addressFirst: [
     "I’ve noted your delivery preference. Nothing is booked yet. First we need to correct the address.",
@@ -240,6 +276,12 @@ const copy = {
     "अब हमारी सहायता टीम मदद करेगी।",
     "எங்கள் உதவிக் குழு தொடரும்.",
   ],
+  status: [
+    "The last delivery attempt didn’t go through, and nothing is booked yet.",
+    "Pichli delivery nahi ho payi. Abhi kuch book nahi hai.",
+    "पिछली डिलीवरी नहीं हो पाई। अभी कुछ बुक नहीं है।",
+    "கடந்த டெலிவரி நடக்கவில்லை. இன்னும் எதுவும் பதிவு செய்யப்படவில்லை.",
+  ],
   morning: ["morning", "subah", "सुबह", "காலை"],
   afternoon: ["afternoon", "dopahar", "दोपहर", "மதியம்"],
   evening: ["evening", "shaam", "शाम", "மாலை"],
@@ -248,9 +290,19 @@ export type Line = keyof typeof copy;
 export function say(l: Language, k: Line) {
   return copy[k][{ en: 0, hinglish: 1, hi: 2, ta: 3 }[l]];
 }
+const locales = { en: "en-GB", hinglish: "en-GB", hi: "hi-IN", ta: "ta-IN" };
+// People read "Tuesday, 22 December". The TMS still receives 2026-12-22.
+export function dateLabel(l: Language, date: string) {
+  return new Date(date + "T00:00:00Z").toLocaleDateString(locales[l], {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  });
+}
 export function opening(
   l: Language,
-  r: Reason,
+  r: Line,
   b: string,
   formal: boolean,
   unknown: boolean,

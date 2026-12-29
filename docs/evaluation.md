@@ -98,3 +98,11 @@ I wrote 32 synthetic conversations with 83 customer turns. Comparing the complet
 - Mobile Chrome checks covered all five failure reasons. A synthetic OTP was hidden from the chat and produced no address update. After an address correction, reload and duplicate confirmation, only the explicit Send link action created a payment event. External opt-out blocked a confirmation. Operator takeover, release, competing sessions and twelve simultaneous post-STOP messages also passed.
 - All 168 local tests passed, including one test crossing five proposal types, seven interruptions and four follow-up confirmations for 140 combinations. The simulated pilot replay remained 300/300. These offline combinations do not represent 140 additional live shipments.
 - The sandbox verifies link issuance and pending payment. No real payment was made. Delivery completion and private judging cases remain unobserved.
+
+### Desk redesign and phrase coverage · 29 December 2026
+
+Local checks only. Type checking, the production build and all 196 automated tests passed. The new tests cover named dates, night deliveries, open-ended dates, status questions, requests for a call, wallet names, mistaken refusals, the inbox waiting rules, brand colour contrast and the mock TMS. Browser checks ran against the mock TMS on this machine. The pilot replay passed 300 of 300 supplied conversations with the simulated TMS and the Monday IST reference date. These results are in-sample. The live evaluator scenarios and the 32 live challenges were not run again for this change. Run them before deploying.
+
+### Pilot controls · 29 December 2026
+
+Local checks only. All 233 automated tests passed, 37 of them new. They cover same-day slot cut-offs, courier remarks, quiet hours, desk sign-in, alerts, final scans, the comparison group, the call order and the messaging contract. Seven run the real Worker in the local Cloudflare runtime against the mock TMS and a simulated gateway. The pilot replay passed 300 of 300, and again with each kind of courier remark added to the address and refusal cases. No supplied conversation books for the same day, so the cut-offs rest on the new tests alone. No messaging provider, scan source or alert room was connected. The live evaluator scenarios and the 32 live challenges were not run.

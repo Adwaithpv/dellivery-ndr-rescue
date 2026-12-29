@@ -1,3 +1,4 @@
+import type { Clue } from "./clarify";
 export const reasons = [
   "CUSTOMER_NOT_REACHABLE",
   "ADDRESS_ISSUE",
@@ -15,9 +16,15 @@ export type Ndr = {
   reason_code: Reason;
   brand: string;
   attempt_no: number;
-  customer: { preferred_language: Language | null };
+  customer: { preferred_language: Language | null; phone?: string };
   address: { city: string };
   status?: string;
+  courier_remark?: string;
+  // Set when the remark was already reduced to a known meaning.
+  clue?: Clue;
+  contact?: string;
+  payment_mode?: string;
+  cod_amount?: number;
 };
 export type Page = { data: Ndr[]; next_page: number | null; total: number };
 export type Shipment = {

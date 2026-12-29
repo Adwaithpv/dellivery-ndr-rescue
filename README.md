@@ -21,7 +21,7 @@ A multilingual delivery recovery agent and operations desk for the India AI Open
 
 ## Try a rescue
 
-The desk is for synthetic cases only. No sign-in or real phone number is needed. The shared sandbox is intentionally accessible to reviewers. Do not enter personal details. The operator view and the customer simulator use the same conversation engine.
+The desk is for synthetic cases only. No sign-in or real phone number is needed. The shared sandbox is intentionally accessible to reviewers. Do not enter personal details. The inbox lists customers who expect an answer first, longest wait on top. **To call** follows, with silent customers ordered by failed attempts and then order value. In a case, **Play the customer** opens a sandbox composer for the customer’s side. **Customer view** opens the customer’s own page. Both use the same conversation engine.
 
 1. Choose **New case** or open an existing shipment in **NDR feed**. Pick *Unreachable* and *Hinglish*. Try “kal subah” and then “Haan sahi hai”. If tomorrow is Sunday choose a permitted date. Verify the scheduled event under **Activity timeline**.
 2. **Bonus · PIN serviceability.** Choose *Address issue* and *Tamil*. Enter “முகவரி தவறு. Flat 9, Orbit Lane, Metro அருகில், பின்கோடு 40002”. Try 999999, then 400021, then “ஆம், சரி”. Verify format rejection, serviceability rejection and one address update. The desk masks the street and PIN.
@@ -54,13 +54,18 @@ Use Node.js 22.13+ and npm. Install dependencies with `npm ci`. Copy `.env.examp
 
 Run `npm run dev` and open [the local desk](http://127.0.0.1:8787). Wrangler creates the SQLite tables on first use and persists them under the ignored .wrangler folder. No additional migrations, external language API or separate database process are required. Rebuild after web edits. The first feed page arrives asynchronously.
 
+To work offline, run `npm run mock` in a second terminal. It serves made-up shipments from memory on port 8790 and resets when stopped. Add `TMS_BASE_URL=http://127.0.0.1:8790` to `.dev.vars` and use any text as TMS_KEY.
+
+On Windows, a checkout in a deeply nested folder can make every API call return 503 because the local SQLite path is too long. Move the checkout or run `npx wrangler dev --persist-to C:/relay-state`.
+
 | Command | Purpose |
 |---|---|
 | `npm run check` | Type check all source, tests and scripts |
-| `npm test` | Run offline tests including failure injection and time simulation |
+| `npm test` | Run offline tests, including failure injection, time simulation and the Worker itself in the local Cloudflare runtime |
 | `npm run replay -- path/to/sample_conversations.jsonl` | Run the official 300 conversations with a fixed clock and a simulated TMS |
 | `npx tsx scripts/smoke.ts http://127.0.0.1:8787` | With TEST_TMS_KEY in the process environment, create six synthetic failures through the TMS and verify their actual timelines through both evaluator hooks |
 | `npx tsx scripts/challenge-live.ts https://YOUR-WORKER` | Run [32 synthetic conversations](scripts/challenges.ts) outside the pilot pack. Use only your own trusted deployment and a disposable TEST_TMS_KEY. The runner creates records and verifies the shipment timelines. |
+| `npm run mock` | Serve an in-memory TMS on port 8790 for offline work |
 | `npm run build` | Produce deployable web assets |
 | `npx wrangler deploy --dry-run` | Verify the Worker package after building |
 
@@ -75,6 +80,43 @@ The public pilot uses a separate TMS tenant from the local evaluator tests. For 
 Deploy to a free Cloudflare Workers account using the SQLite Durable Object migration in `wrangler.jsonc`. Authenticate Wrangler, run `npm run build` and deploy the first time with `npx wrangler deploy --secrets-file .dev.vars`. Verify `/api/health` reports ok, demo and evaluation as true, then open the inbox once to start polling. Use `npm run deploy` for subsequent releases with the same stored secrets. Never commit .dev.vars or pack data. Maintain the public URL through 31 January 2027.
 
 The configurable defaults are 30 minutes to a single reminder, 60 minutes to desk handoff, and zero incremental monthly hosting and message fees for the free synthetic pilot. Set MONTHLY_INR and MESSAGE_INR to measured costs for an operating estimate. No commercial inference API is used.
+
+## Run it with real customers
+
+The public demo leaves every setting below empty, so it behaves as an open sandbox. Set the first four as secrets with `npx wrangler secret put NAME`. The others are plain values in `wrangler.jsonc`.
+
+| Name | What it turns on |
+|---|---|
+| DESK_OPERATORS | Desk sign-in. Write `Name=passphrase` pairs split by `;`, each passphrase at least 12 characters. Sign-in lasts 12 hours. The timeline names who acted. A customer link still opens its own chat, without the timeline. |
+| ALERT_WEBHOOK | An https address that receives `{"text":"..."}` when contact runs late, the TMS is down for three minutes, a change is not saved, a message cannot be delivered or a setting is unusable. It sends counts only, once per problem. |
+| SCAN_TOKEN | `POST /api/scans`, where the courier system reports how parcels ended. |
+| CHANNEL_TOKEN | Shared token for the messaging gateway. |
+| CHANNEL_URL | https address of the messaging gateway. Messaging stays off until desk sign-in is on too. |
+| QUIET_HOURS | `21-9` holds first messages and reminders from 21:00 to 09:00 IST. The 30-minute target then starts at 09:00. Replies to a customer who writes at night still go out. |
+| HOLDOUT_PERCENT | Share of new failures, up to 50, that stay on the old process. Keep it fixed during a pilot. |
+
+Same-day slots close at 11:00, 15:00 and 18:00 IST. These hours are assumptions. Confirm them with the TMS team and change `lastBooking` in `src/fields.ts`.
+
+**Final scans.** Send up to 1,000 at a time. The newest scan for a shipment wins, so repeats are safe.
+
+```http
+POST /api/scans
+Authorization: Bearer <SCAN_TOKEN>
+Content-Type: application/json
+
+{"scans":[{"awb":"<awb>","result":"DELIVERED","at":"2026-12-29T10:30:00Z"}]}
+```
+
+`result` is `DELIVERED` or `RETURNED`. The answer counts accepted and ignored rows.
+
+**Messaging gateway.** Relay posts each message to CHANNEL_URL with `id`, `awb`, `lang`, `kind`, `text` and, for messages that start a conversation, a `template` name such as `opening.fixpin`. The gateway finds the phone number for the shipment, because Relay does not store it. Any 2xx answer counts as accepted. Relay retries timeouts, 429 and 5xx with the same `Idempotency-Key`. The gateway reports back to `POST /api/channel` with the CHANNEL_TOKEN:
+
+```json
+{"type":"message","id":"<provider id>","awb":"<awb>","text":"Tomorrow morning"}
+{"type":"receipt","id":"<Relay message id>","status":"delivered"}
+```
+
+STOP on one shipment silences every open shipment with the same phone number. Relay compares a keyed fingerprint of the number, not the number. No provider is connected yet, and this contract has only been tested against a simulated gateway.
 
 ### Evaluator interface
 
@@ -103,11 +145,12 @@ Returns `{"messages":[{"text":"..."}]}`. The handler awaits the TMS action on a 
 | Area | Implemented | Limits |
 |---|---|---|
 | Intake and write-back | Pagination, quota tracking, jitter, reconciliation, all five actions and persistent workflow timeline | Polling only. Older imports are available for manual contact. |
-| Conversation | Four languages, partial fields, consent, one reminder, handoff, refusal, abuse, opt-out, controlled templates | Local model with bounded coverage. Web simulator only. |
-| Desk | Search, filters, takeover, customer tab, metrics and cost | Shared synthetic demo. No production authentication or outbound voice. |
+| Conversation | Four languages, partial fields, consent, one reminder, handoff, refusal, abuse, opt-out, controlled templates | Local model with bounded coverage. Web chat unless a messaging gateway is connected. |
+| Desk | Waiting-first inbox, search, filters, takeover, customer tab, metrics and cost | The public demo is shared and has no sign-in. One access level. No outbound voice. |
+| Pilot controls | Desk sign-in, quiet hours, alerts, final scans, comparison group and a messaging gateway contract | All off in the public demo. No provider, scan source or alert room is connected yet. |
 | Evaluation | Automated replay, fault tests, exact hooks, live smoke script | Published examples cannot predict the private score. |
 | Brand policies | Per-brand tone, enabled locales and action allowlist in src/agent.ts | All ten pilot brands initially support all actions and locales. |
 
 ## AI usage log
 
-OpenAI Codex assisted with reviewing the client material, analyzing examples, planning, writing the application and documentation, running tests, debugging and packaging. The runtime uses a local character-trigram nearest-neighbour classifier, deterministic policy checks and reviewed response templates. It does not send the transcript to an external LLM. See [walkthrough preparation](docs/walkthrough.md) for code paths to review and limitations. No claim of independent human verification is made here.
+OpenAI Codex assisted with reviewing the client material, analyzing examples, planning, writing the application and documentation, running tests, debugging and packaging. Claude Code assisted with the later desk redesign, the phrase coverage in `tests/desk.test.ts`, the mock TMS and the pilot controls, using design drafts from Superdesign. The runtime uses a local character-trigram nearest-neighbour classifier, deterministic policy checks and reviewed response templates. It does not send the transcript to an external LLM. See [walkthrough preparation](docs/walkthrough.md) for code paths to review and limitations. No claim of independent human verification is made here.
