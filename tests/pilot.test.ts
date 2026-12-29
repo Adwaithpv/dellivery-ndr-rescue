@@ -15,7 +15,7 @@ import {
 import { cookie, locked, operatorOf, operators, signIn } from "../src/access";
 import { newer, send, unsent } from "../src/channel";
 import { opening } from "../src/messages";
-import { answerOrder, callOrder, summary } from "../src/metrics";
+import { answerOrder, callOrder, summary, need } from "../src/metrics";
 import { languages, type Intent, type Reason, type Shipment } from "../src/tms";
 
 const at = (time: string, day = "2026-12-21") =>
@@ -319,4 +319,19 @@ test("People expecting an answer come first, then calls by risk", () => {
     callOrder(rows).map((r) => r.id),
     ["second", "dear", "cheap"],
   );
+});
+
+test("Chats saved before the call list existed still reach the right group", () => {
+  const old = { phase: "human", at: 1 } as const;
+  assert.equal(
+    need({ ...old, outcome: "no_reply", answered: false }),
+    "silent",
+  );
+  assert.equal(
+    need({ ...old, outcome: "no_reply", answered: true }),
+    "handoff",
+  );
+  assert.equal(need({ ...old, outcome: "no_promise" }), "handoff");
+  assert.equal(need({ ...old, outcome: "no_reply", needs: null }), null);
+  assert.equal(need({ phase: "collecting", at: 1 }), null);
 });

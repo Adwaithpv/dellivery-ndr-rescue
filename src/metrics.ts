@@ -80,14 +80,18 @@ export function summary(c: Chat) {
 export type Summary = ReturnType<typeof summary>;
 type Waiting = {
   phase: Chat["phase"];
+  outcome?: Chat["outcome"];
+  answered?: boolean;
   needs?: Need | null;
   since?: number;
   updated?: number;
   at: number;
 };
-// Rows saved before `needs` existed still belong in the waiting group.
-export const need = (r: Waiting): Need | null =>
-  r.needs === undefined && r.phase === "human" ? "handoff" : (r.needs ?? null);
+// Rows saved before `needs` existed still belong in the waiting or call group.
+export const need = (r: Waiting): Need | null => {
+  if (r.needs !== undefined || r.phase !== "human") return r.needs ?? null;
+  return r.outcome === "no_reply" && !r.answered ? "silent" : "handoff";
+};
 export const since = (r: Waiting) => r.since ?? r.updated ?? r.at;
 // People expecting an answer: longest wait first.
 export const answerOrder = (rows: Summary[]) =>
